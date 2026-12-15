@@ -7,7 +7,7 @@ Windows 本地屏幕识别 + 模拟键鼠的《冒险岛怀旧服》自动挂机
 > 本项目不是官方工具，与 Nexon / Wizet / 游戏运营方没有任何关联。自动操作通常违反游戏服务条款，可能导致角色进入小黑屋、被处罚或封号。本项目**不保证不被检测、不被测谎仪命中或不被处罚**；测谎处理、拟人化和反检测措施都只是尽力而为。请只在你有明确授权的测试环境中使用，并自行承担全部风险。  
 > 发布或商业使用前，请先阅读 [docs/BOUNDARIES.md](docs/BOUNDARIES.md) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-English summary: a Windows-only, screenshot-and-input research prototype for one specific MapleStory Classic-style map and client layout. It is not a general-purpose bot. Automation may violate the game's terms of service. EasyMaple is not included because its upstream repository had no root LICENSE. No repository-wide license has been selected yet.
+English summary: a Windows-only, screenshot-and-input research prototype for one specific MapleStory Classic-style map and client layout, with a Tkinter control-room dashboard. It is not a general-purpose bot. Automation may violate the game's terms of service. EasyMaple is not included because its upstream repository had no root LICENSE. No repository-wide license has been selected yet.
 
 ## 它能做什么
 
@@ -19,39 +19,53 @@ English summary: a Windows-only, screenshot-and-input research prototype for one
 - 测谎仪准备弹窗检测；可选地接入 EasyMaple 运动模型自动跟随透明图形；成功后识别模态提示并点击“确认”，失败时保存证据并安全停机。
 - 拟人化：随机动作/药水冷却、换层停留与空层切换抖动、安全间隙短暂停、定期轻微鼠标移动。
 - 本地上提权桥接器：游戏以管理员运行时负责发送输入；仅监听 `127.0.0.1`，默认只允许启动 `bot/run_bot.py`。
+- 双击 `StartBot.cmd` 打开 **Night Orchard 控制面板**：一键启动/停止/强制结束、运行状态与遥测、任务历史、实时日志、环境自检、名牌截取和返回游戏。
 
 详细行为、参数和限制见 [docs/FEATURES.md](docs/FEATURES.md)；支持矩阵和风险见 [docs/BOUNDARIES.md](docs/BOUNDARIES.md)。
 
+## 控制面板
+
+![Night Orchard 控制面板预览（演示数据）](docs/assets/dashboard-preview.png)
+
+*界面预览使用 `--demo` 合成数据，不包含真实账号或当前任务日志。*
+
+控制面板是随 Windows 标准 Python 安装提供的 Tkinter 单窗口应用，不增加额外 GUI 依赖。界面主题命名为 **Night Orchard**：苔绿黑底、酸橙行动色、琥珀警报色，自绘四芒星图标、等宽数据字体和实时信号曲线。顶部显示管理员桥、游戏客户端、测谎求解组件和名牌模板的链路状态；中间是遥测、任务历史和运行日志；底部提供环境自检、名牌截取、日志文件夹与应用边界入口。
+
+任务运行时打开面板，本版控制器会通过会话互斥体识别“操作者在管理”状态，不再自动把游戏抢回前台，面板可稳定停在前台；关闭面板后恢复自动焦点恢复。旧版本已经启动的任务需要重启一次才能获得这个行为。
+
 ## 快速开始
 
-要求 Windows 10/11 x64、Python 3.10–3.12（64 位）。本版是**源码发行版**，不附带签名 EXE、虚拟环境或游戏录屏。
+要求 Windows 10/11 x64、带 Tk 的标准 Python 3.10–3.12（64 位，建议使用 python.org 安装包）。本版是**源码发行版**，不附带签名 EXE、虚拟环境或游戏录屏。
 
 ```powershell
 git clone <你的仓库地址> MapleStoryAutoBot
 cd MapleStoryAutoBot
-powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 ```
 
-准备游戏（管理员启动、窗口标题 `冒险岛怀旧服`、1366×768 逻辑分辨率 + 150% 显示缩放、指定键位和地图；详见 [docs/SETUP.md](docs/SETUP.md)），然后**双击仓库根目录的 `StartBot.cmd`**：
+准备游戏（管理员启动、窗口标题 `冒险岛怀旧服`、1366×768 逻辑分辨率 + 150% 显示缩放、指定键位和地图；详见 [docs/SETUP.md](docs/SETUP.md)），然后双击仓库根目录的 `StartBot.cmd`：
 
-- 如果 `.venv` 或名牌模板缺失，会自动完成首次安装/名牌截取；
-- 运行环境检查，随后请求 UAC 启动或复用管理员桥并提交挂机任务；
-- 启动失败时窗口会暂停显示错误；`StartBot.cmd -CheckOnly` 只检查环境，不请求 UAC、不启动任务。
+- 面板第一次打开时若缺少 `.venv` 或核心依赖，会自动安装；缺少名牌模板时，点击“启动挂机”会提示直接进入截取流程；
+- 双击只打开控制面板，不会自动开始任务；点击 **启动挂机** 即一键开始，管理员桥未启动时会请求 UAC；
+- 启动成功后面板会自动把游戏切回前台。关闭面板不会停止任务；游戏失焦时输入会暂停，面板顶部会显示原因并提示“返回游戏”；
+- 面板页脚提供环境自检、名牌截取、日志文件夹和应用边界入口；`StartBot.cmd -CheckOnly` 仍可用于纯命令行预检。
 
-如需分步执行或确认每一步，也可以手动运行：
+需要手动准备或不用面板直接启动时：
 
 ```powershell
-# 1) 角色名牌包含自己的角色名，必须先截取；仓库不附带个人名牌模板
+# 创建虚拟环境并安装依赖
+powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
+
+# 角色名牌包含自己的角色名，必须先截取；仓库不附带个人名牌模板
 .\.venv\Scripts\python.exe .\tools\capture_nameplate.py
 
-# 2) 检查依赖、模板、游戏窗口和捕获尺寸
+# 检查依赖、模板、游戏窗口和捕获尺寸
 .\.venv\Scripts\python.exe .\tools\check_setup.py
 
-# 3) 启动（会请求 UAC 启动管理员桥）
-powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+# 无面板直接启动（会按需创建环境/截取名牌并请求 UAC）
+powershell -ExecutionPolicy Bypass -File .\scripts\oneclick.ps1
 ```
 
-停止：游戏内按 `F9`，或在仓库根目录创建空的 `bot\STOP` 文件。
+停止方式：控制面板中的“停止挂机”、游戏内按 `F9`，或在仓库根目录创建空的 `bot\STOP` 文件。
 
 ## 测谎仪自动处理（可选组件）
 
@@ -71,16 +85,17 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 .\.venv\Scripts\python.exe .\scripts\build_release.py
 ```
 
-当前仓库包含 16 项可离线运行的测试，重点覆盖策略、拾取连按、桥接器安全、启动器文件和缺失模板时的启动保护。测谎求解器的离线/实机验证记录见 [docs/LIE_DETECTOR.md](docs/LIE_DETECTOR.md)；原始录屏、日志和截图不随仓库分发。
+当前仓库包含 24 项可离线运行的测试，重点覆盖策略、拾取连按、桥接器安全、控制面板数据格式、面板互斥与焦点保护、启动器文件和缺失模板时的启动保护。测谎求解器的离线/实机验证记录见 [docs/LIE_DETECTOR.md](docs/LIE_DETECTOR.md)；原始录屏、日志和截图不随仓库分发。
 
 ## 仓库结构
 
 ```text
+assets/           自绘 Night Orchard 应用图标
 bot/              运行时代码、管理员桥和两个通用测谎 UI 模板
-tools/            名牌模板截取、环境检查
-scripts/          安装、双击启动辅助脚本、源码发布包构建
+tools/            名牌模板截取、环境检查、Night Orchard 控制面板
+scripts/          安装、双击启动引导、无面板启动、源码发布包构建
 tests/            可公开运行的离线测试
-docs/             功能、边界、安装、测谎与触发机制调研
+docs/             功能、边界、安装、测谎与触发机制调研；assets/ 为演示数据预览图
 third_party/      可选的第三方依赖说明（不含 EasyMaple）
 ```
 

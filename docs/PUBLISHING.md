@@ -1,6 +1,6 @@
 # GitHub 发布前检查清单
 
-当前工作区里的 `MapleStoryAutoBot/` 已经整理成可提交的仓库目录，**尚未**执行 `git push`、创建 GitHub 仓库或标记远程地址。
+当前工作区里的 `MapleStoryAutoBot/` 已经是一个 Git 仓库，`origin` 已指向 <https://github.com/guhz18/MapleStoryAutoBot> 并已推送 `main`。本清单保留下来，供后续更新、发布检查和重新创建仓库时使用。
 
 ## 1. 先做许可证决定
 
@@ -15,6 +15,7 @@ EasyMaple 没有被包含；不要在未确认其许可的情况下把 `third_pa
 3. 确认没有本地测试视频、你自己的账号名、服务器地址或私有账号/支付配置。
 4. 检查是否保留游戏界面模板 `bot/lie_detector.png`、`bot/lie_success_dialog.png`；若你的发布政策或当地法律不允许，应删除并让使用者自行截取替换。
 5. `bot/lie_handler.py` 默认启用测谎检测/自动求解；若要公开发布，请在 README/仓库简介中明确它依赖未分发的 EasyMaple，并保留风险声明。
+6. 确认 `assets/app.ico` 是本项目自绘图标，`docs/assets/dashboard-preview.png` 由 `tools/dashboard.py --demo` 合成数据生成，未包含真实角色名、日志、UAC token 或游戏录屏。
 
 ## 3. 运行检查
 

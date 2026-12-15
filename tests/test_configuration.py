@@ -19,3 +19,15 @@ def test_oneclick_launcher_files_exist():
     root = Path(__file__).resolve().parent.parent
     assert (root / "StartBot.cmd").is_file()
     assert (root / "scripts" / "oneclick.ps1").is_file()
+
+
+def test_control_room_files_exist():
+    root = Path(__file__).resolve().parent.parent
+    for relative in (
+        "scripts/launch_panel.ps1",
+        "tools/dashboard.py",
+        "tools/panel_data.py",
+        "assets/app.ico",
+        "docs/assets/dashboard-preview.png",
+    ):
+        assert (root / relative).is_file(), relative

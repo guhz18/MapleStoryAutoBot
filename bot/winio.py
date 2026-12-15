@@ -13,6 +13,8 @@ from typing import Iterable
 
 from PIL import ImageGrab
 
+from bot.panel_state import PANEL_MUTEX_NAME
+
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 
@@ -48,6 +50,24 @@ user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
 user32.GetCursorPos.restype = wintypes.BOOL
 user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
 user32.SetCursorPos.restype = wintypes.BOOL
+kernel32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+kernel32.OpenMutexW.restype = wintypes.HANDLE
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.CloseHandle.restype = wintypes.BOOL
+
+
+def named_mutex_exists(name: str) -> bool:
+    """Return True if the named local mutex currently exists."""
+    handle = kernel32.OpenMutexW(0x00100000, False, name)  # SYNCHRONIZE
+    if not handle:
+        return False
+    kernel32.CloseHandle(handle)
+    return True
+
+
+def control_panel_open() -> bool:
+    """True while the Night Orchard control panel is open in this session."""
+    return named_mutex_exists(PANEL_MUTEX_NAME)
 
 GAME_TITLE = "冒险岛怀旧服"
 GAME_CLASS = "UnityWndClass"

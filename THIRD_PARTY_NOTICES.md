@@ -1,10 +1,13 @@
 # Third-party notices
 
 This repository does not bundle Python packages or EasyMaple. The packages
-below are installed by the user through pip; their own licenses apply.
+below are installed by the user through pip, except Tcl/Tk, which ships with
+the standard Python distribution and powers the control-room panel's Tkinter
+GUI. Their own licenses apply.
 
 | Component | Role | License (verify at source) |
 |---|---|---|
+| Tcl/Tk (via `tkinter`, bundled with Python) | Night Orchard control-panel GUI | Tcl/Tk License (BSD-style) |
 | Python | Runtime | PSF License Agreement |
 | NumPy | Numerical arrays | BSD-3-Clause |
 | OpenCV (`opencv-python`) | Screen/image processing; GUI crop tool | Apache-2.0 |
@@ -18,7 +21,8 @@ Links for verification: [NumPy license](https://numpy.org/doc/stable/license.htm
 [Pillow license](https://github.com/python-pillow/Pillow/blob/main/LICENSE),
 [mss license](https://github.com/BoboTiG/python-mss/blob/master/LICENSE),
 [PyTorch license](https://github.com/pytorch/pytorch/blob/main/LICENSE),
-[Python license](https://docs.python.org/3/license.html).
+[Python license](https://docs.python.org/3/license.html),
+[Tcl/Tk license](https://www.tcl.tk/software/tcltk/license.html).
 
 ## EasyMaple
 
@@ -42,6 +46,15 @@ these crops if your distribution or jurisdiction requires it.
 
 The character nameplate template (`bot/nameplate.png`) is user-specific and is
 not included. No game videos or personal evidence captures are included.
+
+## Night Orchard UI assets
+
+`assets/app.ico` is an original icon drawn for this project. The control-panel
+theme, layout and vector mark were authored for this repository. The preview
+image `docs/assets/dashboard-preview.png` was captured from the panel's
+`--demo` mode and contains only synthetic task data, not a real account or
+game footage. These UI assets are not authored by the game's rights holders
+and do not imply affiliation.
 
 ## No bundling / no endorsement
 

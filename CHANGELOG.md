@@ -20,9 +20,21 @@ nameplate template; optional EasyMaple checkout is not included.
   fail-safe stop.
 - Localhost-only elevated job bridge with authenticated RPC and a narrow
   script allow-list; setup/start helper scripts.
-- Windows one-click launcher (`StartBot.cmd` + `scripts/oneclick.ps1`) with
-  first-run setup, nameplate capture, preflight checks, duplicate-job guard
+- Windows launcher hierarchy: `StartBot.cmd` opens the Night Orchard control
+  panel; `scripts/oneclick.ps1` remains available for terminal-only direct
+  start. Both handle first-run setup, preflight checks, duplicate-job guard
   and UAC bridge startup.
+- Night Orchard Tkinter control-room panel: start/stop/force-stop actions,
+  bridge/game/solver/nameplate link status, live telemetry, task history with
+  log selection, colour-coded log stream, environment self-check, nameplate
+  capture, one-instance focus handling, UAC-aware start, and automatic return
+  to the game after a successful start.
+- Panel data helpers, Windows DPI/dark-titlebar integration, an original
+  vector-style application icon, and a synthetic `--demo` preview mode.
+- Shared session mutex between the panel and bot: while the control panel is
+  open, a current-version bot no longer steals the foreground back from the
+  operator; closing the panel restores normal focus recovery.
+- Panel preview image generated from synthetic demo data in the README.
 - Setup scripts, nameplate cropping tool, environment checker, release
   archive builder, public offline tests and CI workflow.
 - Documentation for features, setup, supported boundaries, trigger research

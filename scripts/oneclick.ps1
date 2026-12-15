@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-    One-click launcher for MapleStoryAutoBot.
+    Terminal-only one-click starter for MapleStoryAutoBot.
 
 .DESCRIPTION
-    Double-click StartBot.cmd in the repository root to run this script.
-    It bootstraps the local Python environment and nameplate template when
-    needed, checks the game environment, obtains the administrator bridge and
-    starts bot/run_bot.py.
+    Run this script directly when you want a terminal-only start without the
+    Night Orchard control panel.  StartBot.cmd opens the control panel instead.
+    This script bootstraps the local Python environment and nameplate template
+    when needed, checks the game environment, obtains the administrator bridge
+    and starts bot/run_bot.py.
 
     Use -CheckOnly to perform the read-only checks without requesting UAC or
     starting a bot job.
@@ -54,7 +55,7 @@ if (!(Test-Path $venvPython)) {
     Write-Host 'This needs internet access and may take a few minutes.'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\setup.ps1')
     if ($LASTEXITCODE -ne 0 -or !(Test-Path $venvPython)) {
-        Fail 'First-time setup failed. Fix the error above and double-click StartBot.cmd again.'
+        Fail 'First-time setup failed. Fix the error above and run .\scripts\oneclick.ps1 again.'
     }
 }
 
@@ -67,7 +68,7 @@ if (!(Test-Path $nameplate)) {
     Write-Host 'Keep the game open and visible. Select only the character name text.'
     & $venvPython (Join-Path $root 'tools\capture_nameplate.py')
     if ($LASTEXITCODE -ne 0 -or !(Test-Path $nameplate)) {
-        Fail 'Nameplate capture was cancelled or failed. Double-click StartBot.cmd again when the game is ready.'
+        Fail 'Nameplate capture was cancelled or failed. Run .\scripts\oneclick.ps1 again when the game is ready.'
     }
 }
 

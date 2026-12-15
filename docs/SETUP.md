@@ -4,13 +4,15 @@
 
 ## 1. 安装 Python 与依赖
 
-需要 Windows 10/11 x64 和 Python 3.10–3.12（64 位；验证环境为 3.10.5）。建议使用官方安装器并勾选 `Add python.exe to PATH`。然后在仓库根目录运行：
+需要 Windows 10/11 x64 和 Python 3.10–3.12（64 位；验证环境为 3.10.5）。建议使用官方安装器并勾选 `Add python.exe to PATH`；控制面板需要标准 Python 自带的 Tkinter（python.org 安装包默认包含）。然后在仓库根目录运行：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 ```
 
 脚本会在仓库根目录创建 `.venv` 并安装 `requirements.txt`。没有 `-WithLieSolver` 开关时不会下载 PyTorch。
+
+也可以跳过本节的首次手动安装：第一次双击 `StartBot.cmd` 时，它会自动检测并运行同一安装脚本，然后再打开控制面板。
 
 需要测谎仪自动跟随求解器时，可先安装 PyTorch CPU 版：
 
@@ -79,37 +81,49 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 
 ## 5. 启动与停止
 
-### 双击启动（推荐）
+### 控制面板（推荐）
 
-在仓库根目录双击 `StartBot.cmd`。它会：
+在仓库根目录双击 `StartBot.cmd`。流程是：
 
-1. `.venv` 不存在时运行 `scripts\setup.ps1` 安装核心依赖；
-2. 名牌模板不存在时运行截取工具（需要先打开游戏并保持角色可见）；
-3. 运行环境检查，未通过时停在该窗口并保留报错；
-4. 请求 UAC 启动/复用管理员桥，检查是否已有挂机任务在运行，然后提交 `bot/run_bot.py`。
+1. 如果 `.venv` 不存在或核心依赖未安装，自动运行 `scripts\setup.ps1`（首次需要联网）；
+2. 用 `.venv\Scripts\pythonw.exe` 打开 Night Orchard 控制面板。**双击本身不会自动开始挂机**；
+3. 在面板中点击 **启动挂机**：检查名牌/模板/游戏窗口，运行完整环境自检；需要时请求 UAC 启动管理员桥，确认没有已有任务后提交 `bot/run_bot.py`；
+4. 提交成功后面板自动把游戏切回前台。游戏失焦时控制器会暂停输入，面板会显示原因。
 
-只检查环境、不请求 UAC 也不启动任务：
+控制面板提供：
+
+- **实时链路**：管理员桥、游戏客户端（尺寸与前台状态）、可选测谎求解组件、名牌模板；
+- **01 / 实时遥测**：HP/MP、动作、楼层、同层目标数和数据新鲜度；
+- **任务队列**：最近任务的运行/退出状态，点击任务切换日志；
+- **运行日志**：最近 80 行、带时间戳与颜色分级；页脚可打开完整日志文件夹；
+- **环境自检 / 截取名牌**入口；启动失败或缺失名牌时给出可操作提示；
+- **停止挂机**：写入 `bot\STOP` 让任务安全退出；若超过 8 秒仍未退出会启用“强制结束”；
+- 关闭面板**不会停止任务**。若任务在跑，关闭时会询问是否先返回游戏；直接切走窗口导致的失焦会暂停输入，点“返回游戏”恢复。
+- 面板打开期间会持有“操作者正在管理”的会话标记；本版控制器因此不会自动把游戏抢回前台，面板可以稳定停在前台。关闭面板后恢复自动焦点恢复；由旧版代码启动的任务需要重启一次才能获得这个保护。
+
+只做终端环境检查（不打开面板）：
 
 ```powershell
 .\StartBot.cmd -CheckOnly
 ```
 
-### 命令行启动（分步/自定义参数）
+面板的命令行等价启动方式：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\oneclick.ps1
 ```
 
-启动脚本会：
+无面板脚本会：
 
-1. 检查 `.venv`、名牌模板和 `lie_detector.png`、`lie_success_dialog.png`；
-2. 通过 `bot\admin_launch.ps1` 请求 UAC 启动管理员桥（首次会生成随机 `bot\admin_token.txt`）；
-3. 用本仓库的 `.venv\Scripts\python.exe` 在管理员桥中启动 `bot/run_bot.py`，并在终端打印任务 JSON（含日志路径）。
+1. 检查 `.venv`；缺失时运行 `scripts\setup.ps1`；
+2. 名牌模板缺失时运行截取工具（需要先打开游戏并保持角色可见）；
+3. 运行环境检查，检查通过后请求 UAC 启动/复用管理员桥并提交任务。
 
-程序刚开始时可能需要把游戏切回前台。焦点被其他窗口占用时，控制器会释放攻击键、暂停输入并尝试恢复游戏前台。
+也可以使用 `scripts\start.ps1`（要求 `.venv`、名牌和模板已经准备好）通过管理员桥直接启动，不经过控制面板。
 
 停止方式（任选）：
 
+- 在控制面板点击 **停止挂机**；
 - 在游戏内按 **F9**；
 - 在仓库根目录创建空文件 `bot\STOP`（下一次主循环检查时退出）；
 - 用 `bot\admin_client.py list` 找到任务 id，再执行 `bot\admin_client.py kill <id>`。
@@ -155,6 +169,8 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 - `bot\logs\`：管理员桥任务日志；
 - `bot\captures\`：启动、定期、失败和测谎证据截图/帧。
 
+控制面板自己的异常栈写入 `bot\logs\dashboard.log`。它不会记录管理员桥 token。
+
 这些文件包含角色名、聊天内容和游戏画面，已在 `.gitignore` 中排除。不要公开上传。
 
 离线单元测试：
@@ -174,6 +190,11 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 | `game window not found` | 确认游戏已启动、未最小化，窗口标题是 `冒险岛怀旧服`。 |
 | 捕获尺寸不是 2049×1152 | 把客户端设为 1366×768，Windows 缩放设为 150%；其他尺寸未支持。 |
 | 无法启动管理员桥 | 确认以普通用户运行启动脚本、允许 UAC、`.venv` 已安装依赖。 |
+| 双击 `StartBot.cmd` 后没有出现面板 | 在终端运行 `StartBot.cmd` 查看引导错误；确认 Python 安装包含 Tkinter，或运行 `scripts\setup.ps1`。 |
+| `game window is minimized` / 捕获尺寸显示 0×0 | 还原游戏窗口后再试；最小化的窗口不可捕获。 |
+| 面板显示“游戏失焦”且任务没有输入 | 这是设计行为：点击标题栏的“返回游戏”或关闭面板时选择“返回游戏并关闭”。 |
+| 关闭面板后任务仍在运行 | 这是设计行为。要在面板内停止，请点“停止挂机”；或游戏内按 F9 / 创建 `bot\STOP`。 |
+| 面板 LIE SOLVER 显示“未安装 · 可选” | 没有安装 EasyMaple/PyTorch；自动测谎不可用，按第 6 节安装或在面板中查看环境自检。 |
 | 找不到角色/一直不攻击 | 名牌模板要只含名字文字，并与当前 2049×1152 抓屏同尺度；见第 3 节。 |
 | 测谎准备弹窗出现但程序仍继续 | 先查 `bot\logs\job_*.log` 是否报模板或焦点错误。未装 EasyMaple 时不会解谜，会安全停机。 |
 | 游戏卡住或被抬到小黑屋 | 立即按 F9 或创建 `bot\STOP`，检查小黑屋/处罚提示，不要依赖自动解除。 |

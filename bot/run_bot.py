@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 
 from bot.policy import Action, ActionModel
 from bot.vision import Observation, Vision, find_player_dot, read_hud
-from bot.winio import GameIO
+from bot.winio import GameIO, control_panel_open
 from bot.lie_handler import (
     LieDetectorRunner,
     PLAY_H,
@@ -314,9 +314,17 @@ class LiveBot:
                 # back.  Quick-settings flyouts are dismissed by focus().
                 self.release_ctrl()
                 if not focus_lost_logged:
-                    self.log("game foreground lost; pausing input until restored")
+                    if control_panel_open():
+                        self.log("game foreground lost; control panel is open; waiting for operator")
+                    else:
+                        self.log("game foreground lost; pausing input until restored")
                     focus_lost_logged = True
-                self.io.focus(settle=0.03)
+                # The panel holds a named mutex while it is open.  Never fight
+                # the operator for the foreground in that case; the panel's
+                # "return to game" button or closing it restores normal focus
+                # recovery.
+                if not control_panel_open():
+                    self.io.focus(settle=0.03)
                 if not self.io.is_foreground():
                     time.sleep(0.15)
                     continue

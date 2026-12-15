@@ -66,12 +66,14 @@ def main() -> int:
         line(None, f"could not inspect the optional lie-detector setup: {exc}")
 
     try:
-        from bot.winio import GameIO
+        from bot.winio import GameIO, user32
 
         io = GameIO()
         _x, _y, width, height = io.client
         if (width, height) == (2049, 1152):
             line(True, f"game client found, target capture size {width}x{height}")
+        elif user32.IsIconic(io.hwnd):
+            line(False, "game window is minimized; restore it and run the check again")
         else:
             line(False, f"game client is {width}x{height}, expected 2049x1152 "
                         "(1366x768 at 150% DPI)")

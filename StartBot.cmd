@@ -2,7 +2,7 @@
 title MapleStoryAutoBot
 setlocal
 cd /d "%~dp0"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\oneclick.ps1" %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\launch_panel.ps1" %*
 set "RC=%ERRORLEVEL%"
 if "%RC%"=="0" exit /b 0
 echo.
