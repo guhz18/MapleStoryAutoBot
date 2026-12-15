@@ -1,0 +1,7 @@
+# Optional dependencies for the lie-detector motion solver.
+# EasyMaple itself is NOT distributed in this repository; see docs/LIE_DETECTOR.md.
+# Install the CPU wheel for your Python version, for example:
+#   .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+# then:
+#   .\.venv\Scripts\python.exe -m pip install -r requirements-lie.txt
+torch>=2.2

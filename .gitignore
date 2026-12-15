@@ -1,0 +1,31 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Runtime data. These contain the player's character name, chat, screenshots
+# and local bridge credentials and must never be committed.
+bot/logs/
+bot/captures/
+bot/admin_token.txt
+bot/live_status.json
+bot/live_history.csv
+bot/STOP
+bot/FORCE_DRY
+bot/FORCE_BLUE_DRY
+
+# User-specific calibration assets.
+bot/nameplate.png
+
+# Optional third-party checkout (see docs/LIE_DETECTOR.md for licensing).
+third_party/easymaple/
+
+# Local release output and secrets.
+dist/
+.env
+*.pem
+*.sqlite*

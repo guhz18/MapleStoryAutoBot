@@ -1,0 +1,109 @@
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from bot.policy import ActionModel
+
+
+class Obs:
+    def __init__(self, hp=100, mp=100, dot=(100.0, 173.5), player=(1000.0, 574.0), monsters=()):
+        self.hp = hp
+        self.mp = mp
+        self.dot = dot
+        self.player = player
+        self.monsters = list(monsters)
+        self.exp = 50.0
+
+
+def decide(model, obs, *, skills_ready=True, blue_dry=False, hp_dry=False, sitting=False,
+           hp_ready=True, mp_ready=True, held_skill=None, skill_switch_allowed=True):
+    same = model.same_floor(obs, obs.monsters)
+    return model.decide(
+        obs, same, (68.0, 128.0), sitting=sitting, facing=1, dry=hp_dry,
+        last_hp=obs.hp, sit_since=0.0, sit_start_hp=obs.hp, now=100.0,
+        mp=obs.mp, blue_dry=blue_dry, skills_ready=skills_ready,
+        hp_potion_ready=hp_ready, mp_potion_ready=mp_ready,
+        held_skill=held_skill, skill_switch_allowed=skill_switch_allowed,
+    )
+
+
+def test_group_prefers_c():
+    m = ActionModel()
+    monsters = [dict(kind="octopus", x=1050, top=454), dict(kind="octopus", x=1110, top=454)]
+    a = decide(m, Obs(monsters=monsters))
+    assert a.kind == "skill_c", a
+    assert a.direction == 1
+
+
+def test_single_prefers_x_when_ready():
+    m = ActionModel()
+    monsters = [dict(kind="octopus", x=1080, top=454)]
+    a = decide(m, Obs(monsters=monsters))
+    assert a.kind == "skill_x", a
+
+
+def test_cooldown_falls_back_to_basic():
+    m = ActionModel()
+    monsters = [dict(kind="octopus", x=1080, top=454)]
+    a = decide(m, Obs(monsters=monsters), skills_ready=False)
+    assert a.kind == "attack", a
+
+
+def test_low_mp_drinks_blue():
+    m = ActionModel()
+    a = decide(m, Obs(mp=20))
+    assert a.kind == "drink_mp", a
+
+
+def test_low_hp_has_priority_over_mp_potion():
+    m = ActionModel()
+    a = decide(m, Obs(hp=50, mp=20))
+    assert a.kind == "drink_hp", a
+
+
+def test_blue_dry_disables_x_below_reserve_but_keeps_group_c():
+    m = ActionModel()
+    one = [dict(kind="octopus", x=1080, top=454)]
+    a = decide(m, Obs(mp=30, monsters=one), blue_dry=True)
+    assert a.kind == "attack", a
+    two = [dict(kind="octopus", x=1050, top=454), dict(kind="octopus", x=1110, top=454)]
+    a = decide(m, Obs(mp=30, monsters=two), blue_dry=True)
+    assert a.kind == "skill_c", a
+
+
+def test_no_targets_no_skill():
+    m = ActionModel()
+    a = decide(m, Obs(mp=100))
+    assert a.kind == "patrol", a
+
+
+def test_blue_potion_cooldown_suppresses_another_drink():
+    m = ActionModel()
+    a = decide(m, Obs(mp=20), mp_ready=False)
+    assert a.kind != "drink_mp", a
+
+
+def test_hp_potion_cooldown_suppresses_another_drink():
+    m = ActionModel()
+    a = decide(m, Obs(hp=50, mp=80), hp_ready=False)
+    assert a.kind != "drink_hp", a
+
+
+def test_critical_hp_bypasses_potion_cooldown():
+    m = ActionModel()
+    a = decide(m, Obs(hp=20, mp=80), hp_ready=False)
+    assert a.kind == "drink_hp", a
+
+
+def test_holding_skill_keeps_it_while_switch_is_locked():
+    m = ActionModel()
+    two = [dict(kind="octopus", x=1050, top=454), dict(kind="octopus", x=1110, top=454)]
+    a = decide(m, Obs(monsters=two), held_skill="skill_x", skill_switch_allowed=False)
+    assert a.kind == "skill_x", a
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+            print("ok", name)

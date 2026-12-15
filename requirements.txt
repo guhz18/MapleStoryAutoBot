@@ -1,0 +1,8 @@
+# Runtime dependencies for the Windows controller.
+# Developed and tested with Python 3.10.5 on Windows x64.
+# OpenCV's GUI module is required by tools/capture_nameplate.py, so use the
+# regular opencv-python package rather than the headless build.
+numpy>=1.26,<3
+opencv-python>=4.9,<6
+Pillow>=10,<13
+mss>=9,<11
