@@ -1,0 +1,2 @@
+# Keep the Windows double-click batch launcher in CRLF form on checkout.
+*.cmd text eol=crlf

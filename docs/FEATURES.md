@@ -65,6 +65,7 @@
 ## 7. 管理员桥、日志与运行状态
 
 - 游戏以管理员运行时，普通 Python 进程的 SendInput 可能被 UIPI 阻止。`bot/admin_bridge.py` 通过 UAC 启动一个仅监听 `127.0.0.1:8766` 的管理员进程，普通进程使用随机 token 经本机 HTTP 请求运行指定脚本。
+- 仓库根目录的 `StartBot.cmd` 是双击启动器：首次缺依赖/名牌时自动引导安装或截取，检查游戏环境后复用/启动管理员桥，并阻止重复挂机任务。
 - 发布版桥接器默认只允许启动 `bot/run_bot.py`；`MAPLE_BRIDGE_DEV=1` 仅用于本地开发，不在文档中作为普通用户开关。
 - `bot/live_status.json` 保存最近状态/动作/候选分数；`bot/live_history.csv` 记录历史；日志与截图位于 `bot/logs`、`bot/captures`。
 - 这些运行时文件包含角色名、聊天室/画面等信息，已在 `.gitignore` 中排除；不要提交或分享。
@@ -73,4 +74,4 @@
 
 - 查看所有参数：`.\.venv\Scripts\python.exe bot\run_bot.py --help`。
 - 常用参数：`--nameplate`、`--lie-popup-template`、`--hp-potion`、`--mp-potion`、`--floor-dwell`、`--auto-pickup/--no-auto-pickup`、`--pickup-burst`、`--pickup-interval`、`--humanize/--no-humanize`、`--auto-solve-lie/--no-auto-solve-lie`、`--lie-max-seconds`。
-- 公开单元测试覆盖策略、拾取连按、管理员桥限制/令牌保护和缺少名牌时的快速失败；命令见 [SETUP.md](SETUP.md)。
+- 公开单元测试覆盖策略、拾取连按、管理员桥限制/令牌保护、启动器文件和缺少名牌时的快速失败；命令见 [SETUP.md](SETUP.md)。

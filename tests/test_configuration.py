@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -12,3 +13,9 @@ def test_livebot_missing_nameplate_fails_fast(tmp_path):
     )
     with pytest.raises(FileNotFoundError, match="nameplate"):
         LiveBot(args)
+
+
+def test_oneclick_launcher_files_exist():
+    root = Path(__file__).resolve().parent.parent
+    assert (root / "StartBot.cmd").is_file()
+    assert (root / "scripts" / "oneclick.ps1").is_file()

@@ -20,6 +20,9 @@ nameplate template; optional EasyMaple checkout is not included.
   fail-safe stop.
 - Localhost-only elevated job bridge with authenticated RPC and a narrow
   script allow-list; setup/start helper scripts.
+- Windows one-click launcher (`StartBot.cmd` + `scripts/oneclick.ps1`) with
+  first-run setup, nameplate capture, preflight checks, duplicate-job guard
+  and UAC bridge startup.
 - Setup scripts, nameplate cropping tool, environment checker, release
   archive builder, public offline tests and CI workflow.
 - Documentation for features, setup, supported boundaries, trigger research

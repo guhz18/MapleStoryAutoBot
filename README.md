@@ -32,7 +32,13 @@ cd MapleStoryAutoBot
 powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 ```
 
-准备游戏（管理员启动、窗口标题 `冒险岛怀旧服`、1366×768 逻辑分辨率 + 150% 显示缩放、指定键位和地图；详见 [docs/SETUP.md](docs/SETUP.md)），然后：
+准备游戏（管理员启动、窗口标题 `冒险岛怀旧服`、1366×768 逻辑分辨率 + 150% 显示缩放、指定键位和地图；详见 [docs/SETUP.md](docs/SETUP.md)），然后**双击仓库根目录的 `StartBot.cmd`**：
+
+- 如果 `.venv` 或名牌模板缺失，会自动完成首次安装/名牌截取；
+- 运行环境检查，随后请求 UAC 启动或复用管理员桥并提交挂机任务；
+- 启动失败时窗口会暂停显示错误；`StartBot.cmd -CheckOnly` 只检查环境，不请求 UAC、不启动任务。
+
+如需分步执行或确认每一步，也可以手动运行：
 
 ```powershell
 # 1) 角色名牌包含自己的角色名，必须先截取；仓库不附带个人名牌模板
@@ -65,14 +71,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 .\.venv\Scripts\python.exe .\scripts\build_release.py
 ```
 
-当前仓库包含 15 项可离线运行的测试，重点覆盖策略、拾取连按、桥接器安全和缺失模板时的启动保护。测谎求解器的离线/实机验证记录见 [docs/LIE_DETECTOR.md](docs/LIE_DETECTOR.md)；原始录屏、日志和截图不随仓库分发。
+当前仓库包含 16 项可离线运行的测试，重点覆盖策略、拾取连按、桥接器安全、启动器文件和缺失模板时的启动保护。测谎求解器的离线/实机验证记录见 [docs/LIE_DETECTOR.md](docs/LIE_DETECTOR.md)；原始录屏、日志和截图不随仓库分发。
 
 ## 仓库结构
 
 ```text
 bot/              运行时代码、管理员桥和两个通用测谎 UI 模板
 tools/            名牌模板截取、环境检查
-scripts/          安装、启动、源码发布包构建
+scripts/          安装、双击启动辅助脚本、源码发布包构建
 tests/            可公开运行的离线测试
 docs/             功能、边界、安装、测谎与触发机制调研
 third_party/      可选的第三方依赖说明（不含 EasyMaple）

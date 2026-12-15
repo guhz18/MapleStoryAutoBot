@@ -79,6 +79,23 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 
 ## 5. 启动与停止
 
+### 双击启动（推荐）
+
+在仓库根目录双击 `StartBot.cmd`。它会：
+
+1. `.venv` 不存在时运行 `scripts\setup.ps1` 安装核心依赖；
+2. 名牌模板不存在时运行截取工具（需要先打开游戏并保持角色可见）；
+3. 运行环境检查，未通过时停在该窗口并保留报错；
+4. 请求 UAC 启动/复用管理员桥，检查是否已有挂机任务在运行，然后提交 `bot/run_bot.py`。
+
+只检查环境、不请求 UAC 也不启动任务：
+
+```powershell
+.\StartBot.cmd -CheckOnly
+```
+
+### 命令行启动（分步/自定义参数）
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 ```
