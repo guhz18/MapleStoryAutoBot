@@ -97,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 - **01 / 实时遥测**：HP/MP、动作、楼层、同层目标数和数据新鲜度；
 - **任务队列**：最近任务的运行/退出状态，点击任务切换日志；
 - **运行日志**：最近 80 行、带时间戳与颜色分级；页脚可打开完整日志文件夹；
-- **阈值设置**：顶部入口打开红/蓝药阈值和循环周期编辑窗口；保存到本地 `bot\tuning.json`。新版面板启动任务时自动传 `--settings`，控制器会读取修改并应用；旧任务需重启一次。该文件已在 `.gitignore` 中排除，不进入发布包；
+- **阈值设置**：顶部入口打开红/蓝药阈值、循环周期、周期截图间隔和截图空间上限编辑窗口；保存到本地 `bot\tuning.json`。新版面板启动任务时自动传 `--settings`，控制器会读取修改并应用；旧任务需重启一次。该文件已在 `.gitignore` 中排除，不进入发布包；
 - **聊天设置**：顶部入口填写 DeepSeek API Key 并开关自动回复/自动接受组队邀请；保存到本地 `bot\chat_settings.json`（明文 Key，已排除出 Git/发布包）。面板启动任务时自动传 `--chat-settings`；未填写 Key 时自动回复不会发起 API 请求。需要联网和有效 API 额度，完成设置步骤见 [CHAT_ASSISTANT.md](CHAT_ASSISTANT.md)；
 - **环境自检 / 截取名牌**入口；启动失败或缺失名牌时给出可操作提示；
 - **停止挂机**：写入 `bot\STOP` 让任务安全退出；若超过 8 秒仍未退出会启用“强制结束”；
@@ -172,11 +172,11 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 - `bot\live_status.json`：最近一次观察与决策，便于诊断；
 - `bot\live_history.csv`：状态历史；
 - `bot\logs\`：管理员桥任务日志；
-- `bot\captures\`：启动、定期、失败和测谎证据截图/帧。
+- `bot\captures\`：事件截图（启动、升级、换层失败、恢复/下降失败、测谎证据等）和可选的周期截图。周期间隔默认 0（仅事件）；`bot\captures` 内图片总大小超过上限（默认 256 MB）后，会从最早的图片开始自动删除，至少保留最新一张。
 
 控制面板自己的异常栈写入 `bot\logs\dashboard.log`。它不会记录管理员桥 token；聊天设置日志不记录 API Key。
 
-这些文件包含角色名、聊天内容和游戏画面，已在 `.gitignore` 中排除。不要公开上传；`bot\chat_settings.json` 含明文 API Key，同样不要上传。启用聊天自动回复时，当前普通聊天的发送者名与内容会发送给 DeepSeek API。
+这些文件包含角色名、聊天内容和游戏画面，已在 `.gitignore` 中排除。不要公开上传；`bot\chat_settings.json` 含明文 API Key，同样不要上传。启用聊天自动回复时，当前普通聊天的发送者名与内容会发送给 DeepSeek API。截图清理只按大小/最早时间执行，不会替你保留特定证据文件。
 
 离线单元测试：
 
@@ -208,4 +208,5 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 | 自动回复没有反应 | 先在“聊天设置”确认填了 API Key 且“自动回复附近聊天”开启；查看 `bot\logs\job_*.log` 是否有 `chat settings applied`、`no API key` 或 OCR/API 错误。聊天栏必须是本客户端灰底粉字的普通聊天；旧任务需要重启。 |
 | 组队邀请没有自动点确定 | 确认“自动接受组队邀请”开启、Windows 已安装简体中文 OCR 语言包，并查看日志是否有 `party invitation detected`。弹窗文案/按钮若不是“确定/确认/接受/同意/是”等词，OCR 无法匹配；请提供弹窗截图用于校准。已在一个队伍中时不会收到新邀请。 |
 | 聊天/组队 OCR 显示缺依赖 | 运行 `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` 或重新执行 `scripts\setup.ps1`；Linux/非 Windows 不在支持范围。 |
+| 截图目录越来越大 | 在“阈值设置”调小“截图空间上限”或把“周期截图间隔”设为 0；默认已经仅事件截图。上限在每次保存或启动截图时清理最早图片，至少保留最新一张。 |
 | 游戏卡住或被抬到小黑屋 | 立即按 F9 或创建 `bot\STOP`，检查小黑屋/处罚提示，不要依赖自动解除。 |

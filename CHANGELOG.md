@@ -27,6 +27,18 @@ nameplate template; optional EasyMaple checkout is not included.
   bursts and a vertical jump, plus Z bursts when the route stands on the
   warning A-frame; the interval is configurable. Drop-lifetime research is
   documented in `docs/DROP_TIMING.md`.
+- The periodic pickup now clears the current second/third-floor platform end
+  to end: it walks while tapping Z, periodically jumps, pauses to pick on
+  yellow/black warning-barrier tops, and defers a due floor switch until the
+  sweep is done. The older opportunistic pass-by pickup remains enabled.
+- Fixed the bottom-to-third-floor rope alignment: the recovery controller now
+  homes in on the minimap x=109 rope position with short correction taps
+  instead of jumping repeatedly at x=107.54.
+- Periodic screenshots are off by default; captures are event-driven (start,
+  level-up, floor-switch failure, recovery/descent failure, lie detector).
+  The capture interval is configurable, and `bot/captures` images are pruned
+  oldest-first when their total size exceeds a configurable cap (default
+  256 MB, newest image retained).
 - Shared live-tuning module (`bot/tuning.py`) and a control-panel “阈值设置”
   dialog: HP/MP potion thresholds now default to 50% / 0%; defense-buff,
   periodic-pickup, dry-potion probe, floor dwell, empty-floor switch and
@@ -81,8 +93,9 @@ nameplate template; optional EasyMaple checkout is not included.
 - Reference-game automation may violate the game's Terms of Service and lead
   to account penalties; no detection-avoidance guarantee is provided.
 - EasyMaple has no root LICENSE at the time of writing and is not bundled.
-- Auto pickup and the timed pulse are blind to item types and only cover
-  nearby drops plus the known A-frame route; no full-map item navigation,
+- Pickup is still detection-free: the timed sweep covers the current
+  second/third-floor platform, not every floor, and barrier drops require the
+  character to pass/jump within pickup range; no full-map item navigation,
   automatic restocking, top-floor ascent, or other anti-bot test variants.
 - Chat/party automation is opt-in via `--chat-settings` and depends on OCR
   language support plus the user's DeepSeek account. It only reads the normal

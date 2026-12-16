@@ -83,7 +83,8 @@ TUNING_FIELDS = (
                 "int", 0, 0, 100, "%", 1, SECTION_THRESHOLDS),
     TuningField("defense_buff_interval", "防御 buff 周期", "按数字键 1 刷新防御 buff 的间隔",
                 "float", 240.0, 30.0, 3600.0, "秒", 10, SECTION_LOOPS),
-    TuningField("loot_sweep_interval", "定时拾取周期", "每隔该时间执行一次拾取连按",
+    TuningField("loot_sweep_interval", "定时拾取周期",
+                "每隔该时间清扫当前平台；底层仍做原地补拾",
                 "float", 60.0, 10.0, 600.0, "秒", 5, SECTION_LOOPS),
     TuningField("hp_probe_interval", "红药探测周期", "底层坐下时试按红药的间隔",
                 "float", 10.0, 2.0, 300.0, "秒", 1, SECTION_LOOPS),
@@ -93,6 +94,12 @@ TUNING_FIELDS = (
                 "float", 4.0, 0.0, 600.0, "秒", 1, SECTION_LOOPS),
     TuningField("pickup_interval", "拾取间隔", "自动拾取 Z 连按之间的间隔",
                 "float", 0.45, 0.1, 5.0, "秒", 0.05, SECTION_LOOPS),
+    TuningField("capture_interval", "周期截图间隔",
+                "0 表示只在启动/升级/失败等事件截图；大于 0 时按此间隔周期截图",
+                "float", 0.0, 0.0, 3600.0, "秒", 30, SECTION_LOOPS),
+    TuningField("capture_limit_mb", "截图空间上限",
+                "截图目录总大小超过上限后自动删除最早截图（至少保留最新一张）",
+                "int", 256, 32, 4096, "MB", 32, SECTION_LOOPS),
 )
 
 FIELD_BY_KEY = {field.key: field for field in TUNING_FIELDS}

@@ -32,6 +32,7 @@ def test_control_room_files_exist():
         "bot/tuning.py",
         "bot/chat_config.py",
         "bot/chat_assistant.py",
+        "bot/capture_store.py",
         "docs/CHAT_ASSISTANT.md",
     ):
         assert (root / relative).is_file(), relative

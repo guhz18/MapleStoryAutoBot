@@ -54,6 +54,17 @@ def test_drop_through_platform_holds_down_and_taps_alt(monkeypatch):
     assert events == [("down", "down"), ("tap", "alt"), ("up", "down")]
 
 
+def test_ground_rope_alignment_moves_toward_the_working_x():
+    right = run_bot.ground_rope_tap(107.54)
+    assert right is not None
+    assert right[0] == "right"
+    left = run_bot.ground_rope_tap(110.45)
+    assert left is not None
+    assert left[0] == "left"
+    assert run_bot.ground_rope_tap(109.0) is None
+    assert run_bot.ground_rope_tap(108.88) is None
+
+
 def test_successful_hp_probe_clears_exhaustion(monkeypatch):
     tapped = []
 

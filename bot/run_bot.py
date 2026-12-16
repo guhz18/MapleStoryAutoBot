@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT))
 from bot.policy import Action, ActionModel
 from bot import tuning
 from bot.chat_assistant import ChatAssistant
+from bot.capture_store import prune_captures
 from bot.vision import Observation, Vision, find_player_dot, read_hud
 from bot.winio import GameIO, control_panel_open
 from bot.lie_handler import (
@@ -58,6 +59,15 @@ DEFENSE_BUFF_KEY = "1"
 LOOT_SWEEP_BURST = 12
 LOOT_SWEEP_AIR_BURST = 6
 LOOT_SWEEP_FINISH_BURST = 8
+GROUND_ROPE_X = 109.0
+GROUND_ROPE_TOL = 0.70
+PLATFORM_SWEEP_BOUNDS = {
+    "second": (68.0, 131.0),
+    "third": (68.0, 131.0),
+}
+PLATFORM_SWEEP_BARRIER_Y = {"second": 145.0, "third": 171.5}
+PLATFORM_SWEEP_FALL_Y = {"second": 160.0, "third": 185.0}
+PLATFORM_SWEEP_LEG_TIMEOUT = 15.0
 
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
@@ -103,6 +113,22 @@ def classify_region(dot) -> str | None:
     return None
 
 
+def ground_rope_tap(x: float) -> tuple[str, float] | None:
+    """Return a short correction tap that centers the character on the ground rope.
+
+    All successful grabs in the collected run history land at minimap x=109.0.
+    The previous approach stopped at x>=106.2 and then jumped in place forever
+    when the sampled x hovered around 107.54.  Use a small, proportional tap
+    until the character is within the rope's grab tolerance.
+    """
+    dx = GROUND_ROPE_X - x
+    if abs(dx) <= GROUND_ROPE_TOL:
+        return None
+    direction = "right" if dx > 0 else "left"
+    duration = min(0.08, max(0.02, abs(dx) * 0.03))
+    return direction, duration
+
+
 class LiveBot:
     def __init__(self, args: argparse.Namespace):
         self.args = args
@@ -142,6 +168,8 @@ class LiveBot:
         self.defense_buff_interval = float(args.defense_buff_interval)
         self.hp_probe_interval = float(args.hp_probe_interval)
         self.loot_sweep_interval = float(args.loot_sweep_interval)
+        self.capture_interval = float(getattr(args, "capture_interval", 0.0))
+        self.capture_limit_mb = int(getattr(args, "capture_limit_mb", 256))
         settings_path = getattr(args, "settings", None)
         self.settings_path = (
             Path(settings_path).expanduser().resolve() if settings_path else None
@@ -208,6 +236,9 @@ class LiveBot:
         if self.settings_path:
             self.load_tuning()
         self.next_loot_sweep_at = time.time() + self.loot_sweep_interval
+        self.next_capture_at = (
+            time.time() + self.capture_interval if self.capture_interval > 0 else 0.0
+        )
         self.chat = ChatAssistant(
             getattr(args, "chat_settings", None),
             args.nameplate,
@@ -274,6 +305,9 @@ class LiveBot:
         """Apply a validated tuning mapping to the live model and timers."""
         old_floor_dwell = float(self.args.floor_dwell)
         old_empty_switch = float(self.args.empty_switch)
+        old_capture_interval = float(getattr(self, "capture_interval", 0.0))
+        old_capture_limit = int(getattr(self, "capture_limit_mb",
+                                        int(values["capture_limit_mb"])))
         self.model.hp_potion_threshold = int(values["hp_potion"])
         self.model.mp_potion_threshold = int(values["mp_potion"])
         self.defense_buff_interval = float(values["defense_buff_interval"])
@@ -287,6 +321,10 @@ class LiveBot:
         self.args.floor_dwell = float(values["floor_dwell"])
         self.args.empty_switch = float(values["empty_switch"])
         self.args.pickup_interval = float(values["pickup_interval"])
+        self.capture_interval = float(values["capture_interval"])
+        self.capture_limit_mb = int(values["capture_limit_mb"])
+        self.args.capture_interval = self.capture_interval
+        self.args.capture_limit_mb = self.capture_limit_mb
         now = time.time()
         if self.next_defense_buff_at:
             self.next_defense_buff_at = min(
@@ -297,6 +335,15 @@ class LiveBot:
         if self.next_loot_sweep_at:
             self.next_loot_sweep_at = min(
                 self.next_loot_sweep_at, now + self.loot_sweep_interval)
+        if self.capture_interval <= 0:
+            self.next_capture_at = 0.0
+        elif self.capture_interval != old_capture_interval or not getattr(self, "next_capture_at", 0.0):
+            self.next_capture_at = now + self.capture_interval
+        if self.capture_limit_mb != old_capture_limit:
+            try:
+                self.prune_capture_storage()
+            except Exception:
+                pass
         if self.args.floor_dwell != old_floor_dwell:
             self.floor_dwell_target = self.sample_floor_dwell()
         if self.args.empty_switch != old_empty_switch:
@@ -420,7 +467,23 @@ class LiveBot:
     def save_capture(self, img, name: str) -> str:
         path = CAPTURE_DIR / name
         img.save(path)
+        self.prune_capture_storage()
         return str(path)
+
+    def prune_capture_storage(self) -> None:
+        """Enforce the configured screenshot size cap by deleting oldest images."""
+        try:
+            limit_mb = max(0, int(self.capture_limit_mb))
+            result = prune_captures(CAPTURE_DIR, limit_mb * 1024 * 1024)
+        except Exception as exc:
+            self.log(f"capture storage limit check failed: {type(exc).__name__}: {exc}")
+            return
+        if result.deleted:
+            self.log(
+                f"capture storage limit {limit_mb} MB: deleted {result.deleted} oldest "
+                f"image(s), freed {result.freed_bytes / (1024 * 1024):.1f} MB, "
+                f"kept {result.kept}"
+            )
 
     def capture_checked(self):
         focus_lost_logged = False
@@ -965,7 +1028,7 @@ class LiveBot:
                     self.sitting = False
                     continue
                 # Ground-middle: approach the rope at the right edge, then jump+Up.
-                if d[0] < 106.2:
+                if d[0] < GROUND_ROPE_X - 3.5:
                     self.log(f"recovery[{attempt}]: ground-middle x={d[0]:.2f}; approaching rope")
                     self.io.key_down("right")
                     t0 = time.time()
@@ -973,11 +1036,20 @@ class LiveBot:
                         while time.time() - t0 < 4.0:
                             time.sleep(0.04)
                             d = self.read_dot()
-                            if d[0] >= 106.2 or d[1] > 197.8:
+                            if d[0] >= GROUND_ROPE_X - 3.5 or d[1] > 197.8:
                                 break
                     finally:
                         self.io.key_up("right")
                     time.sleep(0.25)
+                    self.sitting = False
+                    continue
+                adjustment = ground_rope_tap(d[0])
+                if adjustment is not None:
+                    direction, duration = adjustment
+                    self.log(f"recovery[{attempt}]: ground-middle x={d[0]:.2f}; "
+                             f"aligning to rope at x={GROUND_ROPE_X:.1f}")
+                    self.io.tap(direction, duration, 0.12)
+                    time.sleep(0.18)
                     self.sitting = False
                     continue
                 self.log(f"recovery[{attempt}]: at rope x={d[0]:.2f}, jump+Up")
@@ -1083,6 +1155,107 @@ class LiveBot:
                         self.jitter(0.075, 0.30, lo=0.045))
             self.pickup_taps += 1
 
+    def sweep_sample(self):
+        """Non-blocking dot/HP sample used while the full loot sweep runs."""
+        if not self.io.is_foreground():
+            return None
+        img = self.io.capture(focus=False)
+        arr = np.asarray(img)
+        if self.v.is_lie_detector(arr):
+            self.log("loot sweep paused: lie detector popup detected")
+            return None
+        dot = find_player_dot(arr)
+        hp, mp, _ = read_hud(arr)
+        return dot, hp, mp
+
+    def sweep_leg(self, target_x: float, direction: str, barrier_y: float,
+                  fall_y: float) -> bool:
+        """Walk one leg of a platform sweep, jumping and picking along the way."""
+        t0 = time.time()
+        next_z = 0.0
+        next_jump = t0 + self.jitter(0.45, 0.35, lo=0.15)
+        next_barrier_pick = 0.0
+        last_jump_at = float("-inf")
+        while time.time() - t0 < PLATFORM_SWEEP_LEG_TIMEOUT:
+            sample = self.sweep_sample()
+            if sample is None:
+                return False
+            dot, hp, mp = sample
+            now = time.time()
+            if self.requested_stop():
+                return False
+            if not self.io.is_foreground():
+                return False
+            if hp <= self.model.hp_potion_threshold and not self.potions_are_dry():
+                light = Observation(dot=dot, hp=hp, mp=mp, exp=0.0)
+                self.execute(Action("drink_hp"), light, now)
+                continue
+            if hp <= self.model.hp_potion_threshold:
+                self.log(f"loot sweep interrupted: HP {hp} and potions dry")
+                return False
+            if dot[1] > fall_y:
+                self.log(f"loot sweep interrupted: fell below {target_x:.1f} leg at dot={dot}")
+                return False
+            if (direction == "right" and dot[0] >= target_x) or (
+                    direction == "left" and dot[0] <= target_x):
+                self.tap_pickup(2)
+                if not self.io.is_foreground():
+                    return False
+                self.io.tap("alt", self.jitter(0.08, 0.15, lo=0.05), 0.0)
+                time.sleep(self.jitter(0.28, 0.2, lo=0.18))
+                self.tap_pickup(3)
+                return True
+            if (dot[1] <= barrier_y and now - last_jump_at >= 0.85
+                    and now >= next_barrier_pick):
+                self.tap_pickup(3)
+                next_barrier_pick = time.time() + 1.4
+                continue
+            if now >= next_z:
+                self.tap_pickup(1)
+                next_z = time.time() + self.jitter(0.24, 0.40, lo=0.14)
+            if now >= next_jump:
+                self.io.tap("alt", self.jitter(0.08, 0.15, lo=0.05), 0.0)
+                last_jump_at = time.time()
+                next_jump = time.time() + self.jitter(1.15, 0.22, lo=0.95)
+            if not self.io.is_foreground():
+                return False
+            remaining = target_x - dot[0]
+            duration = min(0.14, max(0.03, abs(remaining) * 0.035))
+            self.io.tap(direction, self.jitter(duration, 0.18, lo=0.025), 0.0)
+            time.sleep(0.02)
+        return False
+
+    def sweep_current_platform(self, region: str, start_dot) -> bool:
+        """Clear one whole hunting platform, both ends, including barrier tops."""
+        bounds = PLATFORM_SWEEP_BOUNDS.get(region)
+        if bounds is None:
+            return False
+        left, right = bounds
+        x = float(start_dot[0])
+        if abs(x - left) <= abs(right - x):
+            targets = (left, right)
+        else:
+            targets = (right, left)
+        barrier_y = PLATFORM_SWEEP_BARRIER_Y[region]
+        fall_y = PLATFORM_SWEEP_FALL_Y[region]
+        for target in targets:
+            direction = "right" if target > x else "left"
+            if not self.sweep_leg(target, direction, barrier_y, fall_y):
+                return False
+            x = target
+        return True
+
+    def legacy_loot_sweep_burst(self) -> int:
+        """Old stationary Z/jump burst for positions outside the hunting platforms."""
+        before = self.pickup_taps
+        self.tap_pickup(LOOT_SWEEP_BURST)
+        self.io.tap("alt", self.jitter(0.08, 0.15, lo=0.05), 0.0)
+        time.sleep(0.15)
+        self.tap_pickup(LOOT_SWEEP_AIR_BURST)
+        time.sleep(0.30)
+        self.tap_pickup(LOOT_SWEEP_FINISH_BURST)
+        return self.pickup_taps - before
+
     def accept_party_invite(self) -> None:
         """Click the confirm button of a detected party invitation."""
         click = self.chat.take_party_click(time.time())
@@ -1183,19 +1356,23 @@ class LiveBot:
             self.log("defense buff refreshed (key 1)")
             return None
         if kind == "loot_sweep":
-            self.tap_pickup(LOOT_SWEEP_BURST)
-            self.io.tap("alt", self.jitter(0.08, 0.15, lo=0.05), 0.0)
-            time.sleep(0.15)
-            self.tap_pickup(LOOT_SWEEP_AIR_BURST)
-            time.sleep(0.30)
-            self.tap_pickup(LOOT_SWEEP_FINISH_BURST)
+            taps_before = self.pickup_taps
+            region = classify_region(obs.dot) if obs is not None else None
+            started = time.time()
+            if region in PLATFORM_SWEEP_BOUNDS:
+                self.log(f"loot sweep: walking {region} platform end to end")
+                completed = self.sweep_current_platform(region, obs.dot)
+            else:
+                self.legacy_loot_sweep_burst()
+                completed = True
             self.pickups += 1
             self.next_pickup_at = time.time() + self.jitter(
                 self.args.pickup_interval, 0.30, lo=0.20)
             self.next_loot_sweep_at = time.time() + self.loot_sweep_interval
-            self.log("periodic loot sweep: "
-                     f"{LOOT_SWEEP_BURST + LOOT_SWEEP_AIR_BURST + LOOT_SWEEP_FINISH_BURST} "
-                     "Z taps, jump")
+            taps = self.pickup_taps - taps_before
+            elapsed = time.time() - started
+            self.log(f"periodic loot sweep {'complete' if completed else 'interrupted'}: "
+                     f"{region or 'current spot'}, {taps} Z taps, {elapsed:.1f}s")
             return None
         if kind == "drink_hp":
             if not self.io.ensure_foreground(timeout=0.8):
@@ -1440,8 +1617,10 @@ class LiveBot:
         self.save_capture(img, f"start_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png")
         self.log(f"live bot started on {self.floor}: dot={tuple(round(v, 2) for v in obs.dot)} "
                  f"player={obs.player} hp={obs.hp} mp={obs.mp} exp={obs.exp:.2f}% dry={self.potions_are_dry()}")
+        self.next_capture_at = (
+            time.time() + self.capture_interval if self.capture_interval > 0 else 0.0
+        )
         self.chat.start()
-        next_capture = time.time() + 60.0
         last_exp = obs.exp
 
         while True:
@@ -1570,7 +1749,10 @@ class LiveBot:
 
             # Alternate between the two hunting floors so monsters do not pile
             # up indefinitely on whichever floor we are not visiting.
+            sweep_pending = self.loot_sweep_due(
+                now, player_visible=obs.player is not None, region=region, hp=obs.hp)
             if (not self.dry_rest_mode and self.args.switch_floors and
+                    not sweep_pending and
                     self.floor in ("second", "third") and
                     now >= self.switch_retry_at and not self.sitting and
                     obs.hp >= 50 and self.travel_safe_enough(obs.hp)):
@@ -1601,6 +1783,14 @@ class LiveBot:
                         switched = False
                     self.switch_retry_at = time.time() + 6.0
                     self.log(f"floor switch {'complete' if switched else 'failed'}")
+                    if not switched:
+                        try:
+                            self.save_capture(
+                                img,
+                                f"floor_switch_failed_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png",
+                            )
+                        except Exception:
+                            pass
                     continue
 
             # Occasionally pause briefly in a safe gap.  This is a best-effort
@@ -1682,8 +1872,9 @@ class LiveBot:
                          f"exp={obs.exp:.2f}% same={len(same)}{tdesc}")
                 self.last_decision_key = decision_key
 
-            if now >= next_capture:
-                next_capture = now + 60.0
+            if (self.capture_interval > 0 and self.next_capture_at
+                    and now >= self.next_capture_at):
+                self.next_capture_at = now + self.capture_interval
                 shot = self.save_capture(img, f"live_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png")
                 self.log(f"periodic capture {shot}")
             else:
@@ -1761,6 +1952,12 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--loot-sweep-interval", type=float,
                     default=float(tuning.DEFAULT_TUNING["loot_sweep_interval"]),
                     help="seconds between periodic loot sweeps")
+    ap.add_argument("--capture-interval", type=float,
+                    default=float(tuning.DEFAULT_TUNING["capture_interval"]),
+                    help="seconds between periodic captures; 0 captures only on events")
+    ap.add_argument("--capture-limit-mb", type=int,
+                    default=int(tuning.DEFAULT_TUNING["capture_limit_mb"]),
+                    help="maximum total size of bot/captures images before oldest are pruned")
     ap.add_argument("--hp-probe-interval", type=float,
                     default=float(tuning.DEFAULT_TUNING["hp_probe_interval"]),
                     help="seconds between dry-potion probe attempts")
