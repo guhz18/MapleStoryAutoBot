@@ -15,6 +15,9 @@ nameplate template; optional EasyMaple checkout is not included.
   tests the HP-potion key to detect manual refills without inventory OCR.
 - Second-to-third floor switching now uses the Down+Alt drop at the current
   position instead of walking to the left edge of the second floor.
+- Added a timed defense-buff refresh: while hunting, presses hotkey `1` every
+  180 seconds to keep the 3-minute defensive buff active and reduce HP potion
+  use.
 - Fixed a policy `KeyError` when the dry-potion critical-HP attack candidate
   was selected, and added the control-room label for `ground_middle`.
 - Held X/C skills, minimum hold time, Ctrl fallback, and randomized timing.

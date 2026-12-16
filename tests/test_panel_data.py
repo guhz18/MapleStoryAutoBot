@@ -13,6 +13,7 @@ def test_state_and_floor_labels():
     assert panel_data.state_label("unknown") == "unknown"
     assert panel_data.state_label("probe_hp") == "试喝红药"
     assert panel_data.state_label("drop_down") == "下跳"
+    assert panel_data.state_label("buff_defense") == "补防御"
     assert panel_data.floor_label("third") == "第三层"
     assert panel_data.floor_label("ground_right") == "右侧地面"
     assert panel_data.floor_label("ground_middle") == "中央地面"

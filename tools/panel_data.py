@@ -401,6 +401,7 @@ _STATE_LABELS = {
     "drop_down": "下跳",
     "leave_pipe": "离开管道",
     "probe_hp": "试喝红药",
+    "buff_defense": "补防御",
     "stop": "停止",
     "starting": "启动中",
 }

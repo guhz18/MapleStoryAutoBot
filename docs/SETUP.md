@@ -43,6 +43,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 | 拾取 | Z |
 | 红药 | Delete |
 | 蓝药 | Insert |
+| 防御 buff | 数字键 1（控制器每 3 分钟自动按一次） |
 | 坐下/站起 | `=` |
 | 手动停止自动挂机 | F9 |
 
@@ -197,5 +198,6 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 | 面板 LIE SOLVER 显示“未安装 · 可选” | 没有安装 EasyMaple/PyTorch；自动测谎不可用，按第 6 节安装或在面板中查看环境自检。 |
 | 找不到角色/一直不攻击 | 名牌模板要只含名字文字，并与当前 2049×1152 抓屏同尺度；见第 3 节。 |
 | 人工补红药后机器人仍标记“红药耗尽” | 新版本在底层坐下后约每 10 秒试按一次红药，只有 HUD 确认回复才清除标记；不要连续手动按键，等待下一轮探针。旧任务需重启才会采用新逻辑。 |
+| 防御 buff 没有续上 | 确认数字键 `1` 绑定的是该 buff 且已学会/还有可用次数；控制器每 180 秒只按一次，不检测 buff 图标，也可能会因冷却或 MP 不足而失败。 |
 | 测谎准备弹窗出现但程序仍继续 | 先查 `bot\logs\job_*.log` 是否报模板或焦点错误。未装 EasyMaple 时不会解谜，会安全停机。 |
 | 游戏卡住或被抬到小黑屋 | 立即按 F9 或创建 `bot\STOP`，检查小黑屋/处罚提示，不要依赖自动解除。 |

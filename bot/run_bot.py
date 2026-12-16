@@ -53,6 +53,8 @@ SAFE_REST_REGIONS = ("ground_left", "ground_middle", "ground_right")
 DRY_REST_DESCENT_TIMEOUT = 20.0
 DRY_REST_COOLDOWN = 30.0
 HP_POTION_PROBE_INTERVAL = 10.0
+DEFENSE_BUFF_KEY = "1"
+DEFENSE_BUFF_INTERVAL = 180.0
 
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
@@ -183,6 +185,7 @@ class LiveBot:
         self.dry_rest_since = 0.0
         self.dry_rest_cooldown_until = 0.0
         self.next_hp_probe_at = 0.0
+        self.next_defense_buff_at = 0.0
         self.breaks = 0
         self.mouse_fidgets = 0
         self.next_break_at = self.start_time + self.rng.uniform(180.0, 300.0)
@@ -229,6 +232,11 @@ class LiveBot:
         if now < self.next_hp_probe_at:
             return False
         return obs.hp < self.model.hp_resume_threshold
+
+    def defense_buff_due(self, now: float, player_visible: bool = True) -> bool:
+        """True when the 3-minute defense buff key should be refreshed."""
+        return (player_visible and not self.dry_rest_mode and
+                not self.sitting and now >= self.next_defense_buff_at)
 
     def write_status(self, obs: Observation, action: Action | None, same: list[dict],
                      shot: str = "", now: float | None = None) -> None:
@@ -1007,6 +1015,11 @@ class LiveBot:
                 time.sleep(0.45)
             self.execute(Action("drink_hp", reason="HP potion probe"), obs, now)
             return None
+        if kind == "buff_defense":
+            self.io.tap(DEFENSE_BUFF_KEY, self.jitter(0.08, 0.15, lo=0.05), 0.08)
+            self.next_defense_buff_at = time.time() + DEFENSE_BUFF_INTERVAL
+            self.log("defense buff refreshed (key 1)")
+            return None
         if kind == "drink_hp":
             if not self.io.ensure_foreground(timeout=0.8):
                 self.log("focus lost before HP potion; deferring")
@@ -1442,6 +1455,9 @@ class LiveBot:
                     action = Action("probe_hp", reason="testing for refilled HP potions",
                                     score=1900.0)
                     self.next_hp_probe_at = now + HP_POTION_PROBE_INTERVAL
+            elif self.defense_buff_due(now, obs.player is not None):
+                action = Action("buff_defense", reason="refresh 3-minute defense buff",
+                                score=1500.0)
             if action is None:
                 action = self.model.decide(
                     obs, same, (lo, hi),
