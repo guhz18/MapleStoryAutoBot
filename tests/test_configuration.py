@@ -29,5 +29,6 @@ def test_control_room_files_exist():
         "tools/panel_data.py",
         "assets/app.ico",
         "docs/assets/dashboard-preview.png",
+        "bot/tuning.py",
     ):
         assert (root / relative).is_file(), relative

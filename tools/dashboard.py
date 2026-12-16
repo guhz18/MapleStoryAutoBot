@@ -29,6 +29,7 @@ if str(ROOT) not in sys.path:
 
 from tools import panel_data as data  # noqa: E402
 from bot.panel_state import PANEL_MUTEX_NAME  # noqa: E402
+from bot import tuning  # noqa: E402
 
 import tkinter as tk  # noqa: E402
 from tkinter import font as tkfont  # noqa: E402
@@ -113,6 +114,10 @@ class HoverButton(tk.Frame):
             "bg": BG, "hover": SURFACE_ALT, "fg": MUTED, "border": BG,
             "disabled_bg": BG, "disabled_fg": DIM, "disabled_border": BG,
         },
+        "stepper": {
+            "bg": INSET, "hover": SURFACE_HI, "fg": TEXT, "border": INSET,
+            "disabled_bg": INSET, "disabled_fg": DIM, "disabled_border": INSET,
+        },
     }
 
     def __init__(self, master, text, command, *, variant="secondary", font=None,
@@ -172,6 +177,55 @@ class HoverButton(tk.Frame):
 
     def set_text(self, text: str):
         self.label.configure(text=text)
+
+
+class NumberStepper(tk.Frame):
+    """Compact themed numeric input with +/- step buttons and arrow keys."""
+
+    def __init__(self, master, app, field: tuning.TuningField, value):
+        super().__init__(master, bg=INSET, highlightbackground=BORDER,
+                         highlightthickness=1, bd=0)
+        self.app = app
+        self.field = field
+        self.var = tk.StringVar(master=app.root, value=field.format(value))
+        self.minus = HoverButton(
+            self, "−", lambda: self._nudge(-1), variant="stepper",
+            font=app.fonts["small_bold"], padx=7, pady=3,
+        )
+        self.minus.pack(side="left")
+        self.entry = tk.Entry(
+            self, textvariable=self.var, width=6, justify="center",
+            bg=INSET, fg=TEXT, insertbackground=TEXT, relief="flat", bd=0,
+            highlightthickness=0, font=app.fonts["mono_bold"],
+            selectbackground=LIME, selectforeground=INK,
+        )
+        self.entry.pack(side="left", padx=px(2), pady=px(3))
+        self.plus = HoverButton(
+            self, "+", lambda: self._nudge(1), variant="stepper",
+            font=app.fonts["small_bold"], padx=7, pady=3,
+        )
+        self.plus.pack(side="left")
+        self.entry.bind("<Up>", lambda _event: self._nudge(1))
+        self.entry.bind("<Down>", lambda _event: self._nudge(-1))
+        self.entry.bind("<FocusIn>", self._select_all)
+
+    def _select_all(self, _event=None):
+        self.entry.after_idle(self.entry.selection_range, 0, "end")
+
+    def _nudge(self, direction: int):
+        try:
+            current = self.field.parse(self.var.get())
+        except tuning.TuningError:
+            current = self.field.default
+        value = current + direction * self.field.step
+        value = max(self.field.minimum, min(self.field.maximum, value))
+        self.var.set(self.field.format(value))
+
+    def get_value(self) -> str:
+        return self.var.get().strip()
+
+    def set_value(self, value):
+        self.var.set(self.field.format(value))
 
 
 class SparkLogo(tk.Canvas):
@@ -430,6 +484,197 @@ class ThemedDialog(tk.Toplevel):
         self.destroy()
 
 
+class TuningDialog(tk.Toplevel):
+    """Modal editor for potion thresholds and loop intervals."""
+
+    def __init__(self, app, values=None, warning: str | None = None):
+        super().__init__(app.root)
+        self.app = app
+        self.result = None
+        self.values = tuning.validate_tuning(values or {})
+        self.withdraw()
+        self.title("Maple Auto")
+        self.configure(bg=BG)
+        self.resizable(False, False)
+        self.transient(app.root)
+        if ICON_PATH.is_file():
+            try:
+                self.iconbitmap(default=str(ICON_PATH))
+            except tk.TclError:
+                pass
+
+        outer = tk.Frame(self, bg=SURFACE, highlightbackground=BORDER,
+                         highlightthickness=1)
+        outer.pack(fill="both", expand=True, padx=px(8), pady=px(8))
+        body = tk.Frame(outer, bg=SURFACE)
+        body.pack(fill="both", expand=True, padx=px(22), pady=px(18))
+
+        top = tk.Frame(body, bg=SURFACE)
+        top.pack(fill="x")
+        tk.Frame(top, bg=LIME, width=px(24), height=px(3)).pack(
+            side="left", padx=(0, px(8)))
+        tk.Label(top, text="CONTROL ROOM / TUNING", bg=SURFACE, fg=DIM,
+                 font=app.fonts["kicker"]).pack(side="left")
+
+        tk.Label(body, text="阈值与循环", bg=SURFACE, fg=TEXT, anchor="w",
+                 justify="left", font=app.fonts["dialog_title"]).pack(
+            fill="x", pady=(px(12), px(7)))
+        tk.Label(
+            body,
+            text="红药/蓝药阈值按 HP/MP 百分比触发；循环时长按秒计算。"
+                 "保存后，由本版面板启动的任务会实时读取；旧任务需要重启一次。",
+            bg=SURFACE, fg=MUTED, anchor="w", justify="left",
+            font=app.fonts["body"], wraplength=px(730),
+        ).pack(fill="x")
+
+        cards = tk.Frame(body, bg=SURFACE)
+        cards.pack(fill="both", expand=True, pady=(px(14), 0))
+        cards.grid_columnconfigure(0, weight=1, uniform="tuning")
+        cards.grid_columnconfigure(1, weight=1, uniform="tuning")
+        self.fields = {}
+        for column, (section_id, section_kicker, section_title) in enumerate(tuning.SECTIONS):
+            card = tk.Frame(cards, bg=SURFACE_ALT, highlightbackground=BORDER,
+                            highlightthickness=1)
+            card.grid(
+                row=0, column=column, sticky="nsew",
+                padx=(0, px(10)) if column == 0 else (px(10), 0),
+            )
+            inner = tk.Frame(card, bg=SURFACE_ALT)
+            inner.pack(fill="both", expand=True, padx=px(14), pady=px(12))
+            tk.Label(inner, text=section_kicker, bg=SURFACE_ALT, fg=DIM,
+                     font=app.fonts["micro"]).pack(anchor="w")
+            tk.Label(inner, text=section_title, bg=SURFACE_ALT, fg=TEXT,
+                     font=app.fonts["body_bold"]).pack(anchor="w", pady=(px(1), px(8)))
+            for field in tuning.TUNING_FIELDS:
+                if field.section == section_id:
+                    self._build_field(inner, field)
+            if section_id == tuning.SECTION_THRESHOLDS:
+                tk.Label(
+                    inner,
+                    text=(
+                        f"默认：红药 {tuning.DEFAULT_TUNING['hp_potion']}% / "
+                        f"蓝药 {tuning.DEFAULT_TUNING['mp_potion']}%。\n"
+                        "蓝药为 0 时只会在 MP 读数到 0 时触发。"
+                    ),
+                    bg=SURFACE_ALT, fg=MUTED, anchor="w", justify="left",
+                    font=app.fonts["small"], wraplength=px(210),
+                ).pack(fill="x", pady=(px(10), 0))
+
+        self.error_label = tk.Label(
+            body, text=warning or "", bg=SURFACE, fg=RED, anchor="w",
+            justify="left", font=app.fonts["small"], wraplength=px(730),
+        )
+        self.error_label.pack(fill="x", pady=(px(10), 0))
+
+        button_row = tk.Frame(body, bg=SURFACE)
+        button_row.pack(fill="x", pady=(px(8), 0))
+        save = HoverButton(
+            button_row, "保存并应用", self._save, variant="primary",
+            font=app.fonts["button"], padx=16, pady=8,
+        )
+        save.pack(side="right")
+        cancel = HoverButton(
+            button_row, "取消", lambda: self._close(None), variant="secondary",
+            font=app.fonts["button"], padx=16, pady=8,
+        )
+        cancel.pack(side="right", padx=(0, px(8)))
+        reset = HoverButton(
+            button_row, "恢复默认", self._reset_defaults, variant="secondary",
+            font=app.fonts["button"], padx=14, pady=8,
+        )
+        reset.pack(side="left")
+
+        self.bind("<Escape>", lambda _event: self._close(None))
+        self.bind("<Return>", lambda _event: self._save())
+        self.protocol("WM_DELETE_WINDOW", lambda: self._close(None))
+        self.update_idletasks()
+        self.minsize(px(800), 0)
+        self._center()
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+        self.after(20, self._style)
+        try:
+            self.wait_visibility()
+            self.grab_set()
+        except tk.TclError:
+            pass
+        if self.fields:
+            first = self.fields.get(tuning.TUNING_FIELDS[0].key)
+            if first is not None:
+                self.after(60, first.entry.focus_set)
+
+    def _build_field(self, parent, field: tuning.TuningField) -> None:
+        row = tk.Frame(parent, bg=SURFACE_ALT)
+        row.pack(fill="x", pady=px(6))
+        row.grid_columnconfigure(0, weight=1)
+        left = tk.Frame(row, bg=SURFACE_ALT)
+        left.grid(row=0, column=0, sticky="w")
+        tk.Label(left, text=field.label, bg=SURFACE_ALT, fg=TEXT,
+                 font=self.app.fonts["small_bold"]).pack(anchor="w")
+        tk.Label(left, text=field.hint, bg=SURFACE_ALT, fg=MUTED,
+                 justify="left", font=self.app.fonts["small"],
+                 wraplength=px(205)).pack(anchor="w", pady=(px(1), 0))
+        right = tk.Frame(row, bg=SURFACE_ALT)
+        right.grid(row=0, column=1, sticky="e")
+        stepper = NumberStepper(right, self.app, field, self.values[field.key])
+        stepper.pack(side="left")
+        if field.unit:
+            tk.Label(right, text=field.unit, bg=SURFACE_ALT, fg=MUTED,
+                     font=self.app.fonts["small"]).pack(side="left", padx=(px(6), 0))
+        self.fields[field.key] = stepper
+
+    def _style(self) -> None:
+        if self.winfo_exists():
+            try:
+                data.darken_titlebar(
+                    _top_hwnd(self), caption=BG, text=TEXT, border=BORDER
+                )
+            except Exception:
+                pass
+
+    def _center(self) -> None:
+        self.update_idletasks()
+        width = self.winfo_reqwidth()
+        height = self.winfo_reqheight()
+        root = self.app.root
+        x = root.winfo_rootx() + max(0, (root.winfo_width() - width) // 2)
+        y = root.winfo_rooty() + max(0, (root.winfo_height() - height) // 2)
+        self.geometry(f"+{x}+{y}")
+
+    def _show_error(self, message: str) -> None:
+        self.error_label.configure(text=message)
+
+    def _reset_defaults(self) -> None:
+        for field in tuning.TUNING_FIELDS:
+            self.fields[field.key].set_value(field.default)
+        self.error_label.configure(text="")
+
+    def _save(self) -> None:
+        raw = {key: widget.get_value() for key, widget in self.fields.items()}
+        try:
+            values = tuning.validate_tuning(raw)
+            tuning.write_tuning_file(tuning.TUNING_FILE, values)
+        except tuning.TuningError as exc:
+            self._show_error(str(exc))
+            return
+        except OSError as exc:
+            self._show_error(f"无法写入 {tuning.TUNING_FILE.name}：{exc}")
+            return
+        self.result = values
+        self._close(values)
+
+    def _close(self, result) -> None:
+        if not self.winfo_exists():
+            return
+        self.result = result
+        try:
+            self.grab_release()
+        except tk.TclError:
+            pass
+        self.destroy()
+
+
 class ControlRoom:
     def __init__(self, demo: bool = False, screenshot: str | None = None):
         self.demo = bool(demo)
@@ -562,6 +807,11 @@ class ControlRoom:
             font=self.fonts["small_bold"], padx=12, pady=6,
         )
         self.return_button.pack(side="right", padx=(0, px(18)))
+        self.tuning_button = HoverButton(
+            header, "阈值设置", self._on_tuning, variant="secondary",
+            font=self.fonts["small_bold"], padx=12, pady=6,
+        )
+        self.tuning_button.pack(side="right", padx=(0, px(8)))
 
     def _build_hero(self, outer) -> None:
         hero = tk.Frame(outer, bg=SURFACE, highlightbackground=BORDER,
@@ -1334,6 +1584,7 @@ class ControlRoom:
         )
         self.force_button.set_enabled(not busy and force_ready)
         self.return_button.set_enabled(not busy and bool(game))
+        self.tuning_button.set_enabled(not busy)
         self.footer_env.set_enabled(not busy)
         self.footer_capture.set_enabled(not busy and not active)
         self.footer_logs.set_enabled(True)
@@ -1496,7 +1747,10 @@ class ControlRoom:
                 }
             self._post("提交挂机任务…")
             try:
-                started = data.bridge_rpc("run", script="bot/run_bot.py", timeout=5.0)
+                started = data.bridge_rpc(
+                    "run", script="bot/run_bot.py",
+                    args=tuning.controller_args(), timeout=5.0,
+                )
             except data.BridgeError as exc:
                 return {
                     "status": "blocked", "reason": "bridge",
@@ -1691,6 +1945,37 @@ class ControlRoom:
             pass
 
     # ---------------------------------------------------------------- actions
+    def _on_tuning(self) -> None:
+        if self.demo:
+            self._demo_notice()
+            return
+        if self._busy:
+            return
+        warning = None
+        try:
+            values = tuning.load_tuning_file(tuning.TUNING_FILE)
+        except FileNotFoundError:
+            values = tuning.default_values()
+        except (OSError, tuning.TuningError) as exc:
+            values = tuning.default_values()
+            warning = f"现有设置文件无法读取，已显示默认值：{exc}"
+            _write_log("load tuning failed: " + str(exc))
+        dialog = TuningDialog(self, values, warning=warning)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+        if self._active_job is not None:
+            message = (
+                "阈值与循环设置已保存。\n\n"
+                "由本版面板启动、带实时设置参数的任务会立即读取；更早启动的"
+                "任务需要停止后重新启动一次。切回游戏后设置才会进入控制器"
+                "主循环。"
+            )
+        else:
+            message = "阈值与循环设置已保存。\n\n下次点击“启动挂机”时会使用这些值。"
+        self._dialog("设置已保存", message, kicker="CONTROL ROOM / TUNING",
+                     accent=LIME)
+
     def _on_start(self) -> None:
         if self.demo:
             self._demo_notice()

@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from bot.policy import Action, ActionModel
+from bot import tuning
 from bot.vision import Observation, Vision, find_player_dot, read_hud
 from bot.winio import GameIO, control_panel_open
 from bot.lie_handler import (
@@ -52,9 +53,10 @@ GROUND_REGIONS = ("ground_left", "ground_middle", "ground_right", "pipe_right")
 SAFE_REST_REGIONS = ("ground_left", "ground_middle", "ground_right")
 DRY_REST_DESCENT_TIMEOUT = 20.0
 DRY_REST_COOLDOWN = 30.0
-HP_POTION_PROBE_INTERVAL = 10.0
 DEFENSE_BUFF_KEY = "1"
-DEFENSE_BUFF_INTERVAL = 180.0
+LOOT_SWEEP_BURST = 12
+LOOT_SWEEP_AIR_BURST = 6
+LOOT_SWEEP_FINISH_BURST = 8
 
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
@@ -136,6 +138,15 @@ class LiveBot:
         self.model.mp_skill_x_min_dry = args.skill_x_min_mp_dry
         self.model.mp_skill_c_min_dry = args.skill_c_min_mp_dry
         self.model.group_min_targets = args.group_min
+        self.defense_buff_interval = float(args.defense_buff_interval)
+        self.hp_probe_interval = float(args.hp_probe_interval)
+        self.loot_sweep_interval = float(args.loot_sweep_interval)
+        settings_path = getattr(args, "settings", None)
+        self.settings_path = (
+            Path(settings_path).expanduser().resolve() if settings_path else None
+        )
+        self._tuning_mtime_ns = None
+        self._tuning_error = ""
 
         self.sitting = False
         self.facing = 1
@@ -186,12 +197,16 @@ class LiveBot:
         self.dry_rest_cooldown_until = 0.0
         self.next_hp_probe_at = 0.0
         self.next_defense_buff_at = 0.0
+        self.next_loot_sweep_at = 0.0
         self.breaks = 0
         self.mouse_fidgets = 0
         self.next_break_at = self.start_time + self.rng.uniform(180.0, 300.0)
         self.next_mouse_fidget_at = self.start_time + self.rng.uniform(20.0, 60.0)
         self.floor_dwell_target = args.floor_dwell
         self.empty_switch_target = args.empty_switch
+        if self.settings_path:
+            self.load_tuning()
+        self.next_loot_sweep_at = time.time() + self.loot_sweep_interval
         if args.auto_solve_lie:
             preload_lie_solver(self.log)
 
@@ -234,9 +249,77 @@ class LiveBot:
         return obs.hp < self.model.hp_resume_threshold
 
     def defense_buff_due(self, now: float, player_visible: bool = True) -> bool:
-        """True when the 3-minute defense buff key should be refreshed."""
+        """True when the defense-buff hotkey should be refreshed."""
         return (player_visible and not self.dry_rest_mode and
                 not self.sitting and now >= self.next_defense_buff_at)
+
+    def loot_sweep_due(self, now: float, *, player_visible: bool, region: str | None,
+                       hp: float) -> bool:
+        """True when it is time for the periodic pickup pulse."""
+        if not self.args.auto_pickup or not player_visible:
+            return False
+        if self.dry_rest_mode or self.sitting or now < self.next_loot_sweep_at:
+            return False
+        if hp <= self.model.hp_potion_threshold:
+            return False
+        return region in ("second", "third") + GROUND_REGIONS
+
+    def apply_tuning(self, values: dict[str, int | float]) -> None:
+        """Apply a validated tuning mapping to the live model and timers."""
+        old_floor_dwell = float(self.args.floor_dwell)
+        old_empty_switch = float(self.args.empty_switch)
+        self.model.hp_potion_threshold = int(values["hp_potion"])
+        self.model.mp_potion_threshold = int(values["mp_potion"])
+        self.defense_buff_interval = float(values["defense_buff_interval"])
+        self.hp_probe_interval = float(values["hp_probe_interval"])
+        self.loot_sweep_interval = float(values["loot_sweep_interval"])
+        self.args.hp_potion = int(values["hp_potion"])
+        self.args.mp_potion = int(values["mp_potion"])
+        self.args.defense_buff_interval = self.defense_buff_interval
+        self.args.hp_probe_interval = self.hp_probe_interval
+        self.args.loot_sweep_interval = self.loot_sweep_interval
+        self.args.floor_dwell = float(values["floor_dwell"])
+        self.args.empty_switch = float(values["empty_switch"])
+        self.args.pickup_interval = float(values["pickup_interval"])
+        now = time.time()
+        if self.next_defense_buff_at:
+            self.next_defense_buff_at = min(
+                self.next_defense_buff_at, now + self.defense_buff_interval)
+        if self.next_hp_probe_at:
+            self.next_hp_probe_at = min(
+                self.next_hp_probe_at, now + self.hp_probe_interval)
+        if self.next_loot_sweep_at:
+            self.next_loot_sweep_at = min(
+                self.next_loot_sweep_at, now + self.loot_sweep_interval)
+        if self.args.floor_dwell != old_floor_dwell:
+            self.floor_dwell_target = self.sample_floor_dwell()
+        if self.args.empty_switch != old_empty_switch:
+            self.empty_switch_target = self.sample_empty_switch()
+
+    def load_tuning(self) -> None:
+        """Reload the tuning file when its modification time changes."""
+        if not self.settings_path:
+            return
+        try:
+            stamp = self.settings_path.stat().st_mtime_ns
+        except OSError:
+            return
+        if stamp == self._tuning_mtime_ns:
+            return
+        self._tuning_mtime_ns = stamp
+        try:
+            values = tuning.load_tuning_file(self.settings_path)
+        except (OSError, tuning.TuningError) as exc:
+            message = str(exc)
+            if message != self._tuning_error:
+                self._tuning_error = message
+                self.log(f"tuning settings ignored: {message}")
+            return
+        self._tuning_error = ""
+        self.apply_tuning(values)
+        self.log("tuning applied: " + ", ".join(
+            f"{field.key}={values[field.key]}" for field in tuning.TUNING_FIELDS
+        ))
 
     def write_status(self, obs: Observation, action: Action | None, same: list[dict],
                      shot: str = "", now: float | None = None) -> None:
@@ -653,6 +736,7 @@ class LiveBot:
         self.log("travel: climbing third -> second via R2")
         t0 = time.time()
         ok = False
+        looted_aframe = False
         try:
             while time.time() - t0 < 45.0:
                 img, dot, hp, mp = self.read_state()
@@ -667,6 +751,10 @@ class LiveBot:
                     ok = True
                     break
                 if 164.5 <= y < 171.5:
+                    if not looted_aframe:
+                        self.tap_pickup(6)
+                        self.pickups += 1
+                        looted_aframe = True
                     if x > 120.0:
                         if x < 133.8:
                             # Walk right on the A-frame, without holding Up,
@@ -937,6 +1025,7 @@ class LiveBot:
         """Descend the top rope (x~94 on the minimap) and the A-frame onto the second floor."""
         self.release_ctrl()
         self.log("recovery: on top platform, descending to second floor")
+        looted_aframe = False
         for attempt in range(16):
             d = self.read_dot()
             y = d[1]
@@ -948,6 +1037,10 @@ class LiveBot:
                 self.sitting = False
                 return True
             if 140.5 <= y < 145.0:
+                if not looted_aframe:
+                    self.tap_pickup(6)
+                    self.pickups += 1
+                    looted_aframe = True
                 self.log(f"recovery[{attempt}]: dropping through A-frame at {tuple(round(v, 2) for v in d)}")
                 if self.drop_through_aframe():
                     self.sitting = False
@@ -976,6 +1069,13 @@ class LiveBot:
             time.sleep(0.25)
         self.log("top descent failed")
         return False
+
+    def tap_pickup(self, taps: int) -> None:
+        """Send a short series of Z taps and keep the pickup counters."""
+        for _ in range(max(0, int(taps))):
+            self.io.tap("z", self.jitter(0.045, 0.20, lo=0.03),
+                        self.jitter(0.075, 0.30, lo=0.045))
+            self.pickup_taps += 1
 
     # --------------------------------------------------------------- actions
     def execute(self, action: Action, obs: Observation, now: float) -> Observation | None:
@@ -1017,8 +1117,23 @@ class LiveBot:
             return None
         if kind == "buff_defense":
             self.io.tap(DEFENSE_BUFF_KEY, self.jitter(0.08, 0.15, lo=0.05), 0.08)
-            self.next_defense_buff_at = time.time() + DEFENSE_BUFF_INTERVAL
+            self.next_defense_buff_at = time.time() + self.defense_buff_interval
             self.log("defense buff refreshed (key 1)")
+            return None
+        if kind == "loot_sweep":
+            self.tap_pickup(LOOT_SWEEP_BURST)
+            self.io.tap("alt", self.jitter(0.08, 0.15, lo=0.05), 0.0)
+            time.sleep(0.15)
+            self.tap_pickup(LOOT_SWEEP_AIR_BURST)
+            time.sleep(0.30)
+            self.tap_pickup(LOOT_SWEEP_FINISH_BURST)
+            self.pickups += 1
+            self.next_pickup_at = time.time() + self.jitter(
+                self.args.pickup_interval, 0.30, lo=0.20)
+            self.next_loot_sweep_at = time.time() + self.loot_sweep_interval
+            self.log("periodic loot sweep: "
+                     f"{LOOT_SWEEP_BURST + LOOT_SWEEP_AIR_BURST + LOOT_SWEEP_FINISH_BURST} "
+                     "Z taps, jump")
             return None
         if kind == "drink_hp":
             if not self.io.ensure_foreground(timeout=0.8):
@@ -1070,7 +1185,7 @@ class LiveBot:
                              f"{before}% -> {new.hp}%")
                     if self.potion_failures >= 3:
                         self.potions_exhausted = True
-                        self.next_hp_probe_at = time.time() + HP_POTION_PROBE_INTERVAL
+                        self.next_hp_probe_at = time.time() + self.hp_probe_interval
                         self.log("HP potions look exhausted; switching to bottom-floor rest")
             time.sleep(self.jitter(0.18, 0.20, lo=0.10))
             return new
@@ -1198,10 +1313,7 @@ class LiveBot:
             # A single tap picks only one drop; send a short series of Z taps
             # so a pile left by the last kill is collected before moving on.
             burst = max(1, int(self.args.pickup_burst))
-            for _ in range(burst):
-                self.io.tap("z", self.jitter(0.045, 0.20, lo=0.03),
-                            self.jitter(0.075, 0.30, lo=0.045))
-                self.pickup_taps += 1
+            self.tap_pickup(burst)
             self.pickups += 1
             self.next_pickup_at = time.time() + self.jitter(self.args.pickup_interval, 0.30, lo=0.20)
             self.log(f"pickup burst #{self.pickups}: {burst} short Z taps")
@@ -1271,6 +1383,7 @@ class LiveBot:
 
         while True:
             now = time.time()
+            self.load_tuning()
             if self.requested_stop():
                 self.log(f"stop requested: {self.stop_reason}")
                 break
@@ -1454,10 +1567,14 @@ class LiveBot:
                 elif self.hp_probe_due(obs, now):
                     action = Action("probe_hp", reason="testing for refilled HP potions",
                                     score=1900.0)
-                    self.next_hp_probe_at = now + HP_POTION_PROBE_INTERVAL
+                    self.next_hp_probe_at = now + self.hp_probe_interval
             elif self.defense_buff_due(now, obs.player is not None):
-                action = Action("buff_defense", reason="refresh 3-minute defense buff",
+                action = Action("buff_defense", reason="refresh defense buff",
                                 score=1500.0)
+            elif self.loot_sweep_due(now, player_visible=obs.player is not None,
+                                      region=region, hp=obs.hp):
+                action = Action("loot_sweep", reason="periodic pickup sweep",
+                                score=1450.0)
             if action is None:
                 action = self.model.decide(
                     obs, same, (lo, hi),
@@ -1535,11 +1652,14 @@ class LiveBot:
 
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--settings", default=None,
+                    help="tuning JSON path (the control panel supplies this for live tuning)")
     ap.add_argument("--seconds", type=float, default=0.0,
                     help="stop after N seconds (0 = run until STOP/F9)")
     ap.add_argument("--max-runtime", type=float, default=0.0)
     ap.add_argument("--dry", action="store_true", help="pretend all HP potions are gone")
-    ap.add_argument("--hp-potion", type=int, default=70)
+    ap.add_argument("--hp-potion", type=int,
+                    default=int(tuning.DEFAULT_TUNING["hp_potion"]))
     ap.add_argument("--hp-rest", type=int, default=65)
     ap.add_argument("--hp-resume", type=int, default=90)
     ap.add_argument("--attack-range", type=float, default=155.0)
@@ -1551,14 +1671,25 @@ def parse_args() -> argparse.Namespace:
                     help="hold X/C for auto-repeat at legal attack speed (default)")
     ap.add_argument("--auto-pickup", action=argparse.BooleanOptionalAction, default=True,
                     help="tap Z while moving/patrolling with no monster in reach")
-    ap.add_argument("--pickup-interval", type=float, default=0.45,
+    ap.add_argument("--pickup-interval", type=float,
+                    default=float(tuning.DEFAULT_TUNING["pickup_interval"]),
                     help="nominal seconds between automatic Z pickup bursts")
     ap.add_argument("--pickup-burst", type=int, default=6,
                     help="short Z taps per automatic pickup burst (default 6)")
     ap.add_argument("--humanize", action=argparse.BooleanOptionalAction, default=True,
                     help="randomize timing/dwell and insert occasional safe pauses")
-    ap.add_argument("--mp-potion", type=int, default=30,
+    ap.add_argument("--mp-potion", type=int,
+                    default=int(tuning.DEFAULT_TUNING["mp_potion"]),
                     help="use a blue potion when MP%% is at or below this value")
+    ap.add_argument("--defense-buff-interval", type=float,
+                    default=float(tuning.DEFAULT_TUNING["defense_buff_interval"]),
+                    help="seconds between defense-buff key presses")
+    ap.add_argument("--loot-sweep-interval", type=float,
+                    default=float(tuning.DEFAULT_TUNING["loot_sweep_interval"]),
+                    help="seconds between periodic loot sweeps")
+    ap.add_argument("--hp-probe-interval", type=float,
+                    default=float(tuning.DEFAULT_TUNING["hp_probe_interval"]),
+                    help="seconds between dry-potion probe attempts")
     ap.add_argument("--skill-cooldown", type=float, default=1.5,
                     help="minimum seconds between X/C skill casts")
     ap.add_argument("--skill-min-hold", type=float, default=0.7,
@@ -1575,9 +1706,11 @@ def parse_args() -> argparse.Namespace:
                     help="pretend all blue MP potions are gone")
     ap.add_argument("--switch-floors", action=argparse.BooleanOptionalAction, default=True,
                     help="alternate between second and third floors for farming")
-    ap.add_argument("--floor-dwell", type=float, default=45.0,
+    ap.add_argument("--floor-dwell", type=float,
+                    default=float(tuning.DEFAULT_TUNING["floor_dwell"]),
                     help="seconds to farm a floor before moving to the other")
-    ap.add_argument("--empty-switch", type=float, default=4.0,
+    ap.add_argument("--empty-switch", type=float,
+                    default=float(tuning.DEFAULT_TUNING["empty_switch"]),
                     help="seconds with no same-floor target before moving")
     ap.add_argument("--auto-solve-lie", action=argparse.BooleanOptionalAction, default=True,
                     help="try to pass the lie-detector mini-game instead of stopping")

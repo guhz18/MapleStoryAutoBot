@@ -402,6 +402,7 @@ _STATE_LABELS = {
     "leave_pipe": "离开管道",
     "probe_hp": "试喝红药",
     "buff_defense": "补防御",
+    "loot_sweep": "定时拾取",
     "stop": "停止",
     "starting": "启动中",
 }

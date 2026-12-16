@@ -23,6 +23,7 @@ EXCLUDED_FILES = {
     ".DS_Store", "Thumbs.db", "bot/admin_token.txt",
     "bot/live_status.json", "bot/live_history.csv",
     "bot/STOP", "bot/FORCE_DRY", "bot/FORCE_BLUE_DRY",
+    "bot/tuning.json", "bot/tuning.json.tmp",
     "bot/nameplate.png",
 }
 EXCLUDED_SUFFIXES = {".pyc", ".pyo", ".pem", ".key", ".env",

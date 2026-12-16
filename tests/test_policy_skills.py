@@ -53,12 +53,14 @@ def test_cooldown_falls_back_to_basic():
 
 def test_low_mp_drinks_blue():
     m = ActionModel()
+    m.mp_potion_threshold = 30
     a = decide(m, Obs(mp=20))
     assert a.kind == "drink_mp", a
 
 
 def test_low_hp_has_priority_over_mp_potion():
     m = ActionModel()
+    m.mp_potion_threshold = 30
     a = decide(m, Obs(hp=50, mp=20))
     assert a.kind == "drink_hp", a
 
@@ -81,8 +83,17 @@ def test_no_targets_no_skill():
 
 def test_blue_potion_cooldown_suppresses_another_drink():
     m = ActionModel()
+    m.mp_potion_threshold = 30
     a = decide(m, Obs(mp=20), mp_ready=False)
     assert a.kind != "drink_mp", a
+
+
+def test_default_blue_threshold_only_triggers_at_empty():
+    m = ActionModel()
+    assert m.hp_potion_threshold == 50
+    assert m.mp_potion_threshold == 0
+    assert decide(m, Obs(mp=20)).kind != "drink_mp"
+    assert decide(m, Obs(mp=0)).kind == "drink_mp"
 
 
 def test_hp_potion_cooldown_suppresses_another_drink():

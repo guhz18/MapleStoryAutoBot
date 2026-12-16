@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from bot.tuning import DEFAULT_TUNING
+
 
 @dataclass
 class Action:
@@ -26,7 +28,7 @@ class ActionModel:
         self.desired_range = 115.0
         self.same_floor_lo = -155.0
         self.same_floor_hi = -88.0
-        self.hp_potion_threshold = 65
+        self.hp_potion_threshold = int(DEFAULT_TUNING["hp_potion"])
         self.hp_rest_threshold = 65
         self.hp_resume_threshold = 90
         self.safe_rest_gap = 280.0
@@ -37,7 +39,7 @@ class ActionModel:
         self.max_chase = 300.0
         # Skill/mana parameters.  Skill costs were measured in-game:
         # X (Power Strike) = 12 MP, C (Slash Blast) = 8 MP.
-        self.mp_potion_threshold = 30
+        self.mp_potion_threshold = int(DEFAULT_TUNING["mp_potion"])
         self.mp_skill_x_min = 8
         self.mp_skill_c_min = 8
         self.mp_skill_x_min_dry = 45

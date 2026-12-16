@@ -17,6 +17,8 @@ bot/live_history.csv
 bot/STOP
 bot/FORCE_DRY
 bot/FORCE_BLUE_DRY
+bot/tuning.json
+bot/tuning.json.tmp
 
 # User-specific calibration assets.
 bot/nameplate.png

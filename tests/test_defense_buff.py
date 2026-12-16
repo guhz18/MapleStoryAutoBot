@@ -21,7 +21,7 @@ def test_defense_buff_due_respects_state_and_timer():
     assert bot.defense_buff_due(100.0) is False
 
 
-def test_defense_buff_taps_one_and_schedules_three_minutes():
+def test_defense_buff_taps_one_and_schedules_four_minutes():
     tapped = []
     released = []
 
@@ -37,6 +37,7 @@ def test_defense_buff_taps_one_and_schedules_three_minutes():
     bot.logs = []
     bot.log = bot.logs.append
     bot.next_defense_buff_at = 0.0
+    bot.defense_buff_interval = 240.0
 
     before = time.time()
     bot.execute(Action("buff_defense"), SimpleNamespace(), before)
@@ -44,5 +45,5 @@ def test_defense_buff_taps_one_and_schedules_three_minutes():
 
     assert tapped == ["1"]
     assert released
-    assert before + 180.0 <= bot.next_defense_buff_at <= after + 180.0
+    assert before + 240.0 <= bot.next_defense_buff_at <= after + 240.0
     assert any("defense buff" in line for line in bot.logs)

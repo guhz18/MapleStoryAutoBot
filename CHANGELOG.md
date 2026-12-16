@@ -16,13 +16,22 @@ nameplate template; optional EasyMaple checkout is not included.
 - Second-to-third floor switching now uses the Down+Alt drop at the current
   position instead of walking to the left edge of the second floor.
 - Added a timed defense-buff refresh: while hunting, presses hotkey `1` every
-  180 seconds to keep the 3-minute defensive buff active and reduce HP potion
-  use.
+  240 seconds by default (4-minute buff, adjustable in the panel) to reduce HP
+  potion use.
 - Fixed a policy `KeyError` when the dry-potion critical-HP attack candidate
   was selected, and added the control-room label for `ground_middle`.
 - Held X/C skills, minimum hold time, Ctrl fallback, and randomized timing.
 - Automatic pickup in safe approach/patrol windows with a six-tap short Z
   burst and configurable interval.
+- Added a periodic pickup pulse (default every 60 seconds) that sends longer Z
+  bursts and a vertical jump, plus Z bursts when the route stands on the
+  warning A-frame; the interval is configurable. Drop-lifetime research is
+  documented in `docs/DROP_TIMING.md`.
+- Shared live-tuning module (`bot/tuning.py`) and a control-panel “阈值设置”
+  dialog: HP/MP potion thresholds now default to 50% / 0%; defense-buff,
+  periodic-pickup, dry-potion probe, floor dwell, empty-floor switch and
+  pickup intervals are editable. Values are saved atomically to the ignored
+  `bot/tuning.json` and reloaded by controllers started with `--settings`.
 - Humanisation: randomized floor dwell/empty switch timing, short safe
   pauses, occasional cursor fidgets.
 - Lie-detector preparation detection, optional motion-solver auto-response,
@@ -57,6 +66,7 @@ nameplate template; optional EasyMaple checkout is not included.
 - Reference-game automation may violate the game's Terms of Service and lead
   to account penalties; no detection-avoidance guarantee is provided.
 - EasyMaple has no root LICENSE at the time of writing and is not bundled.
-- Auto pickup is blind to item types and only collects nearby drops; no
+- Auto pickup and the timed pulse are blind to item types and only cover
+  nearby drops plus the known A-frame route; no full-map item navigation,
   automatic restocking, top-floor ascent, or other anti-bot test variants.
 - A repository-wide license has not been selected yet.
