@@ -48,6 +48,12 @@ STOP_FILE = ROOT / "bot" / "STOP"
 FORCE_DRY_FILE = ROOT / "bot" / "FORCE_DRY"
 FORCE_BLUE_DRY_FILE = ROOT / "bot" / "FORCE_BLUE_DRY"
 
+GROUND_REGIONS = ("ground_left", "ground_middle", "ground_right", "pipe_right")
+SAFE_REST_REGIONS = ("ground_left", "ground_middle", "ground_right")
+DRY_REST_DESCENT_TIMEOUT = 20.0
+DRY_REST_COOLDOWN = 30.0
+HP_POTION_PROBE_INTERVAL = 10.0
+
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -173,6 +179,10 @@ class LiveBot:
         self.next_pickup_at = 0.0
         self.next_hp_potion_at = 0.0
         self.next_blue_potion_at = 0.0
+        self.dry_rest_mode = False
+        self.dry_rest_since = 0.0
+        self.dry_rest_cooldown_until = 0.0
+        self.next_hp_probe_at = 0.0
         self.breaks = 0
         self.mouse_fidgets = 0
         self.next_break_at = self.start_time + self.rng.uniform(180.0, 300.0)
@@ -209,6 +219,16 @@ class LiveBot:
 
     def blue_potions_are_dry(self) -> bool:
         return bool(self.blue_exhausted or self.args.blue_dry or FORCE_BLUE_DRY_FILE.exists())
+
+    def hp_probe_due(self, obs: Observation, now: float) -> bool:
+        """True when the bot should test for manually refilled HP potions."""
+        if not (self.dry_rest_mode and self.sitting and self.potions_exhausted):
+            return False
+        if self.args.dry or FORCE_DRY_FILE.exists():
+            return False
+        if now < self.next_hp_probe_at:
+            return False
+        return obs.hp < self.model.hp_resume_threshold
 
     def write_status(self, obs: Observation, action: Action | None, same: list[dict],
                      shot: str = "", now: float | None = None) -> None:
@@ -525,6 +545,9 @@ class LiveBot:
         self.release_ctrl()
         self.stop_reason = ""
         self.sitting = False
+        self.dry_rest_mode = False
+        self.dry_rest_since = 0.0
+        self.dry_rest_cooldown_until = 0.0
         self.last_obs = None
         self.last_decision = None
         self.last_decision_key = None
@@ -689,44 +712,39 @@ class LiveBot:
         self.log("travel: R2 climb failed")
         return False
 
-    def drop_second_to_third(self) -> bool:
-        """Walk left off the second floor and land on the third floor."""
+    def drop_through_platform(self) -> None:
+        """Hold Down and tap Alt to drop through the platform underfoot."""
         self.release_ctrl()
-        self.log("travel: dropping second -> third at the left edge")
-        t0 = time.time()
-        held = "left"
-        self.io.key_down("left")
-        success = False
+        self.io.key_down("down")
         try:
-            while time.time() - t0 < 20.0:
-                time.sleep(0.07)
-                img, dot, hp, mp = self.read_state()
-                y = dot[1]
-                if hp <= self.model.hp_potion_threshold and not self.potions_are_dry():
-                    self.io.key_up("left")
-                    light = Observation(dot=dot, hp=hp, mp=mp, exp=0.0)
-                    self.execute(Action("drink_hp"), light, time.time())
-                    self.io.key_down("left")
-                    continue
-                if not self.travel_safe_enough(hp):
-                    self.log("travel: HP low while descending; aborting")
-                    break
-                if 171.5 <= y <= 185.0:
-                    success = True
-                    break
-                if y > 185.0:
-                    self.log("travel: landed below the third floor")
-                    break
-                # While on second or on the small A-frame beneath its left
-                # edge, keep holding Left until we reach the third floor.
+            time.sleep(0.05)
+            self.io.tap("alt", 0.08, 0.0)
+            time.sleep(0.45)
         finally:
-            self.io.key_up(held)
-        if success:
-            self.log("travel: reached third floor")
-            return True
+            self.io.key_up("down")
+
+    def drop_second_to_third(self) -> bool:
+        """Drop directly from the second floor to the third with Down+Alt."""
+        self.release_ctrl()
+        self.log("travel: dropping second -> third with Down+Alt")
+        t0 = time.time()
+        while time.time() - t0 < 10.0:
+            d, _stable = self.stable_dot(stable_for=0.25, timeout=1.5)
+            y = d[1]
+            if 171.5 <= y <= 185.0:
+                self.log("travel: reached third floor")
+                return True
+            if y > 185.0:
+                self.log("travel: landed below the third floor")
+                break
+            if y < 145.0:
+                self.log(f"travel: dropped at unexpected height {tuple(round(v, 2) for v in d)}")
+                break
+            # On the second floor or caught on the A-frame: drop again.
+            self.drop_through_platform()
+            time.sleep(0.25)
         try:
-            img, dot, hp, mp = self.read_state()
-            if 164.5 <= dot[1] < 171.5:
+            if 164.5 <= self.read_dot()[1] < 171.5:
                 self._leave_third_aframe()
         except LieDetectorDetected:
             raise
@@ -969,6 +987,26 @@ class LiveBot:
             self.release_ctrl()
         if kind == "stop":
             return None
+        if kind == "drop_down":
+            self.drop_through_platform()
+            return None
+        if kind == "leave_pipe":
+            self.io.key_down("left")
+            try:
+                t0 = time.time()
+                while time.time() - t0 < 1.2:
+                    time.sleep(0.06)
+                    if classify_region(self.read_dot()) != "pipe_right":
+                        break
+            finally:
+                self.io.key_up("left")
+            return None
+        if kind == "probe_hp":
+            if self.sitting:
+                self.stand_up()
+                time.sleep(0.45)
+            self.execute(Action("drink_hp", reason="HP potion probe"), obs, now)
+            return None
         if kind == "drink_hp":
             if not self.io.ensure_foreground(timeout=0.8):
                 self.log("focus lost before HP potion; deferring")
@@ -1005,13 +1043,22 @@ class LiveBot:
                 self.potion_failures = 0
                 self.last_hp = new.hp
                 self.log(f"HP potion ok: {before}% -> {new.hp}% (used {self.potions_used})")
+                if self.potions_exhausted:
+                    self.potions_exhausted = False
+                    self.next_hp_probe_at = 0.0
+                    self.log("HP potion probe succeeded; potions are available again")
             else:
-                self.potion_failures += 1
                 self.last_hp = new.hp
-                self.log(f"HP potion not confirmed ({self.potion_failures}/3): {before}% -> {new.hp}%")
-                if self.potion_failures >= 3:
-                    self.potions_exhausted = True
-                    self.log("HP potions look exhausted; switching to kill-and-sit recovery")
+                if self.potions_exhausted:
+                    self.log(f"HP potion probe: still empty ({before}% -> {new.hp}%)")
+                else:
+                    self.potion_failures += 1
+                    self.log(f"HP potion not confirmed ({self.potion_failures}/3): "
+                             f"{before}% -> {new.hp}%")
+                    if self.potion_failures >= 3:
+                        self.potions_exhausted = True
+                        self.next_hp_probe_at = time.time() + HP_POTION_PROBE_INTERVAL
+                        self.log("HP potions look exhausted; switching to bottom-floor rest")
             time.sleep(self.jitter(0.18, 0.20, lo=0.10))
             return new
 
@@ -1241,11 +1288,29 @@ class LiveBot:
             if obs.hp < self.last_hp:
                 self.last_damage_time = now
 
+            region = classify_region(obs.dot)
+            dry = self.potions_are_dry()
+            if self.dry_rest_mode:
+                if obs.hp >= self.model.hp_resume_threshold and not self.sitting:
+                    self.dry_rest_mode = False
+                    self.log("bottom-floor rest complete; returning to the hunting floor")
+                elif (region not in SAFE_REST_REGIONS and
+                      region not in ("top", "aframe") and
+                      now - self.dry_rest_since > DRY_REST_DESCENT_TIMEOUT):
+                    self.dry_rest_mode = False
+                    self.dry_rest_cooldown_until = now + DRY_REST_COOLDOWN
+                    self.log("bottom-floor rest aborted: could not reach the bottom floor; "
+                             "falling back to normal dry-potion survival")
+            elif (dry and obs.hp <= self.model.hp_rest_threshold and
+                  now >= self.dry_rest_cooldown_until):
+                self.dry_rest_mode = True
+                self.dry_rest_since = now
+                self.log(f"HP potions dry and HP {obs.hp}% low; heading to the bottom rest floor")
+
             # Automatically recover if knockback shoves the character off the
             # raised platforms.  The recovery methods release every held key
             # before returning.
-            region = classify_region(obs.dot)
-            if region in ("ground_left", "ground_middle", "ground_right", "pipe_right"):
+            if region in GROUND_REGIONS and not self.dry_rest_mode:
                 self.log(f"knocked off platform to {region} at dot={obs.dot}; starting recovery")
                 if self.recover_from_ground():
                     img, obs = self.observe()
@@ -1267,6 +1332,7 @@ class LiveBot:
                     self.log(f"descent from top failed (dot={obs.dot}) ({shot}); stopping")
                     self.stop_reason = "top descent failed"
                     break
+            on_ground = region in GROUND_REGIONS
             new_floor = classify_hunting_floor(obs.dot[1])
             if new_floor is not None:
                 if new_floor != self.floor:
@@ -1278,9 +1344,12 @@ class LiveBot:
                     self.empty_switch_target = self.sample_empty_switch()
                 self.floor = new_floor
                 self.floor_unknown_since = None
+            elif self.dry_rest_mode and on_ground:
+                self.floor = region
+                self.floor_unknown_since = None
             elif self.floor_unknown_since is None:
                 self.floor_unknown_since = now
-            elif now - self.floor_unknown_since > 2.0:
+            elif now - self.floor_unknown_since > 2.0 and not self.dry_rest_mode:
                 shot = self.save_capture(img, f"offfloor_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png")
                 self.log(f"character left the supported floors (dot={obs.dot}, hp={obs.hp}); stopping ({shot})")
                 self.stop_reason = "left supported floor"
@@ -1293,7 +1362,8 @@ class LiveBot:
 
             # Never linger at the extreme edge of a platform: a knockback can
             # otherwise push the character off while we are busy attacking.
-            if (self.floor in ("second", "third") and obs.player is not None and
+            if (not self.dry_rest_mode and self.floor in ("second", "third") and
+                    obs.player is not None and
                     not (164.5 <= obs.dot[1] < 171.5) and
                     (obs.dot[0] < 66.0 or obs.dot[0] > 132.0)):
                 try:
@@ -1310,7 +1380,8 @@ class LiveBot:
 
             # Alternate between the two hunting floors so monsters do not pile
             # up indefinitely on whichever floor we are not visiting.
-            if (self.args.switch_floors and self.floor in ("second", "third") and
+            if (not self.dry_rest_mode and self.args.switch_floors and
+                    self.floor in ("second", "third") and
                     now >= self.switch_retry_at and not self.sitting and
                     obs.hp >= 50 and self.travel_safe_enough(obs.hp)):
                 idle = now - self.last_target_time
@@ -1344,27 +1415,51 @@ class LiveBot:
 
             # Occasionally pause briefly in a safe gap.  This is a best-effort
             # humanization measure to break up machine-perfect input cadence.
-            self.maybe_mouse_fidget(obs, now)
-            if self.maybe_micro_break(obs, same, now):
-                continue
+            if not self.dry_rest_mode:
+                self.maybe_mouse_fidget(obs, now)
+                if self.maybe_micro_break(obs, same, now):
+                    continue
 
             lo, hi = 68.0, 128.0
-            action = self.model.decide(
-                obs, same, (lo, hi),
-                sitting=self.sitting, facing=self.facing,
-                dry=self.potions_are_dry(), last_hp=self.last_hp,
-                sit_since=self.sit_since, sit_start_hp=self.sit_start_hp,
-                now=now, stopped=False,
-                mp=obs.mp, blue_dry=self.blue_potions_are_dry(),
-                skills_ready=(True if self.args.hold_skills else
-                              time.time() >= self.skill_ready_at),
-                held_skill=(f"skill_{self.skill_held}" if self.skill_held else None),
-                skill_switch_allowed=(self.skill_held is None or
-                                      now - self.skill_selected_at >= self.args.skill_min_hold),
-                hp_potion_ready=now >= self.next_hp_potion_at,
-                mp_potion_ready=now >= self.next_blue_potion_at,
-            )
-            if self.loot_opportunity(obs, action, same, now):
+            action = None
+            if self.dry_rest_mode:
+                if region not in SAFE_REST_REGIONS:
+                    if self.sitting:
+                        action = Action("stand", reason="standing to move to the bottom rest floor",
+                                        score=1700.0)
+                    elif region == "pipe_right":
+                        action = Action("leave_pipe",
+                                        reason="potions dry; walking off the pipe to the bottom floor",
+                                        score=1700.0)
+                    elif region in ("second", "third") or 145.0 <= obs.dot[1] < 184.0:
+                        action = Action("drop_down",
+                                        reason="potions dry; dropping to the bottom rest floor",
+                                        score=1700.0)
+                    else:
+                        action = Action("wait", reason="potions dry; aligning with the bottom floor",
+                                        score=500.0)
+                elif self.hp_probe_due(obs, now):
+                    action = Action("probe_hp", reason="testing for refilled HP potions",
+                                    score=1900.0)
+                    self.next_hp_probe_at = now + HP_POTION_PROBE_INTERVAL
+            if action is None:
+                action = self.model.decide(
+                    obs, same, (lo, hi),
+                    sitting=self.sitting, facing=self.facing,
+                    dry=dry, last_hp=self.last_hp,
+                    sit_since=self.sit_since, sit_start_hp=self.sit_start_hp,
+                    now=now, stopped=False,
+                    mp=obs.mp, blue_dry=self.blue_potions_are_dry(),
+                    skills_ready=(True if self.args.hold_skills else
+                                  time.time() >= self.skill_ready_at),
+                    held_skill=(f"skill_{self.skill_held}" if self.skill_held else None),
+                    skill_switch_allowed=(self.skill_held is None or
+                                          now - self.skill_selected_at >= self.args.skill_min_hold),
+                    hp_potion_ready=now >= self.next_hp_potion_at,
+                    mp_potion_ready=now >= self.next_blue_potion_at,
+                    dry_rest=(self.dry_rest_mode and region in SAFE_REST_REGIONS),
+                )
+            if not self.dry_rest_mode and self.loot_opportunity(obs, action, same, now):
                 action = Action("pickup", reason="auto pickup nearby drops", score=55.0)
             self.last_decision = action
 

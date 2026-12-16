@@ -10,6 +10,13 @@ nameplate template; optional EasyMaple checkout is not included.
 - Screen-driven controller for the tested `金银岛 / 堕落主义` route: HUD,
   minimap, nameplate, coloured monster detection, decision policy, combat,
   potions, sitting and recovery.
+- Dry-potion survival now drops through platforms with Down+Alt to the
+  monster-free bottom floor, sits there until HP recovers, and periodically
+  tests the HP-potion key to detect manual refills without inventory OCR.
+- Second-to-third floor switching now uses the Down+Alt drop at the current
+  position instead of walking to the left edge of the second floor.
+- Fixed a policy `KeyError` when the dry-potion critical-HP attack candidate
+  was selected, and added the control-room label for `ground_middle`.
 - Held X/C skills, minimum hold time, Ctrl fallback, and randomized timing.
 - Automatic pickup in safe approach/patrol windows with a six-tap short Z
   burst and configurable interval.

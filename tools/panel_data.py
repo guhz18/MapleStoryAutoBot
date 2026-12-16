@@ -398,6 +398,9 @@ _STATE_LABELS = {
     "drink_mp": "喝蓝药",
     "sit": "坐下恢复",
     "evade": "规避危险",
+    "drop_down": "下跳",
+    "leave_pipe": "离开管道",
+    "probe_hp": "试喝红药",
     "stop": "停止",
     "starting": "启动中",
 }
@@ -409,6 +412,7 @@ _FLOOR_LABELS = {
     "ground": "地面",
     "ground_left": "左侧地面",
     "ground_mid": "中央地面",
+    "ground_middle": "中央地面",
     "ground_right": "右侧地面",
     "pipe_right": "右侧管道",
 }

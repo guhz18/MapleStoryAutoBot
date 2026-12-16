@@ -92,6 +92,7 @@ class ActionModel:
         skill_switch_allowed: bool = True,
         hp_potion_ready: bool = True,
         mp_potion_ready: bool = True,
+        dry_rest: bool = False,
     ) -> Action:
         """Return the next action. All positional arguments are pixels."""
         if stopped:
@@ -107,6 +108,23 @@ class ActionModel:
         reachable.sort(key=lambda m: m["dist"])
         rc = reachable[0] if reachable else None
         candidates: list[tuple[str, float]] = []
+        meta: dict[str, tuple[int, dict | None, float]] = {}
+
+        def add(kind, score, direction=0, target=None, duration=0.0):
+            candidates.append((kind, score))
+            meta[kind] = (direction, target, duration)
+
+        if dry_rest:
+            # On the safe bottom floor there are no same-floor monsters, so a
+            # nearby-octopus interrupt would only make the bot stand up and
+            # sit down forever. Rest until the resume threshold instead.
+            if sitting:
+                if obs.hp >= self.hp_resume_threshold:
+                    return Action("stand", reason="HP recovered at safe rest floor", score=900)
+                if now - sit_since > 12.0 and obs.hp <= sit_start_hp:
+                    return Action("stand", reason="retry sitting on safe rest floor", score=500)
+                return Action("wait", reason="resting at bottom floor (potions dry)", score=400)
+            return Action("sit", reason="potions dry; resting at bottom floor", score=1600)
 
         if sitting:
             # Sitting is not a blind timer: a nearby monster or any damage
@@ -138,9 +156,11 @@ class ActionModel:
                 at_left = away < 0 and dot[0] <= lo + 0.9
                 at_right = away > 0 and dot[0] >= hi - 0.9
                 if at_left or at_right:
-                    candidates.append(("attack", 1700.0 + (self.attack_range - closest["dist"])))
+                    add("attack", 1700.0 + (self.attack_range - closest["dist"]),
+                        direction=away, target=closest)
                 else:
-                    candidates.append(("evade", 1750.0 + (self.safe_rest_gap - closest["dist"]) * 0.2))
+                    add("evade", 1750.0 + (self.safe_rest_gap - closest["dist"]) * 0.2,
+                        direction=away, target=closest)
             else:
                 # Fight the nearby threat so it is safe to sit afterwards.
                 candidates.append(("rest_fight", 1000.0 - (closest["dist"] * 0.1)))
@@ -153,12 +173,6 @@ class ActionModel:
             candidates.append(("drink_mp", 1850.0 - obs.mp * 0.5))
 
         # Normal hunting candidates (including X/C skill choices).
-        meta: dict[str, tuple[int, dict | None, float]] = {}
-
-        def add(kind, score, direction=0, target=None, duration=0.0):
-            candidates.append((kind, score))
-            meta[kind] = (direction, target, duration)
-
         def side_of(target_item):
             if target_item is None:
                 return 1 if facing >= 0 else -1

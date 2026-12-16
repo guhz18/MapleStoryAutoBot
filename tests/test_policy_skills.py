@@ -16,14 +16,16 @@ class Obs:
 
 
 def decide(model, obs, *, skills_ready=True, blue_dry=False, hp_dry=False, sitting=False,
-           hp_ready=True, mp_ready=True, held_skill=None, skill_switch_allowed=True):
+           hp_ready=True, mp_ready=True, held_skill=None, skill_switch_allowed=True,
+           dry_rest=False):
     same = model.same_floor(obs, obs.monsters)
     return model.decide(
         obs, same, (68.0, 128.0), sitting=sitting, facing=1, dry=hp_dry,
-        last_hp=obs.hp, sit_since=0.0, sit_start_hp=obs.hp, now=100.0,
+        last_hp=obs.hp, sit_since=99.0, sit_start_hp=obs.hp, now=100.0,
         mp=obs.mp, blue_dry=blue_dry, skills_ready=skills_ready,
         hp_potion_ready=hp_ready, mp_potion_ready=mp_ready,
         held_skill=held_skill, skill_switch_allowed=skill_switch_allowed,
+        dry_rest=dry_rest,
     )
 
 
@@ -100,6 +102,30 @@ def test_holding_skill_keeps_it_while_switch_is_locked():
     two = [dict(kind="octopus", x=1050, top=454), dict(kind="octopus", x=1110, top=454)]
     a = decide(m, Obs(monsters=two), held_skill="skill_x", skill_switch_allowed=False)
     assert a.kind == "skill_x", a
+
+
+def test_dry_rest_mode_ignores_nearby_monsters():
+    m = ActionModel()
+    monsters = [dict(kind="octopus", x=1080, top=454)]
+    a = decide(m, Obs(hp=60, monsters=monsters), hp_dry=True, dry_rest=True)
+    assert a.kind == "sit", a
+    a = decide(m, Obs(hp=60, monsters=monsters), hp_dry=True,
+               sitting=True, dry_rest=True)
+    assert a.kind == "wait", a
+
+
+def test_dry_rest_stands_when_hp_resume_reached():
+    m = ActionModel()
+    a = decide(m, Obs(hp=90), hp_dry=True, sitting=True, dry_rest=True)
+    assert a.kind == "stand", a
+
+
+def test_dry_critical_attack_has_policy_metadata():
+    m = ActionModel()
+    monsters = [dict(kind="octopus", x=900, top=454)]
+    a = decide(m, Obs(hp=20, dot=(68.2, 174.5), monsters=monsters),
+               hp_dry=True, skills_ready=False)
+    assert a.kind == "attack", a
 
 
 if __name__ == "__main__":
