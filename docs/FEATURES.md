@@ -75,6 +75,7 @@
 - 仓库根目录的 `StartBot.cmd` 打开 Night Orchard 控制面板；面板的“启动挂机”检查游戏环境、复用/启动管理员桥，并阻止重复挂机任务。
 - 发布版桥接器默认只允许启动 `bot/run_bot.py`；`MAPLE_BRIDGE_DEV=1` 仅用于本地开发，不在文档中作为普通用户开关。
 - `bot/live_status.json` 保存最近状态/动作/候选分数；`bot/live_history.csv` 记录历史；日志与截图位于 `bot/logs`、`bot/captures`。
+- `bot/logs/chat_history.log` 追加记录每次实际调用 DeepSeek 的聊天（时间、玩家、收到的内容、生成的回复/错误，以及实际发送记录）；`bot/logs/party_accepts.log` 追加记录每次自动接受组队的时间、累计次数和点击坐标。两者都是文本、不自动轮转，也不受截图大小上限清理影响。
 - 截图默认由事件触发（启动、升级、换层失败、恢复/下降失败、测谎等）；周期截图默认关闭，可在“阈值设置”中填写间隔（0=仅事件）。`bot/captures` 图片总大小超过上限（默认 256 MB）时自动删除最早图片，并至少保留最新一张。测谎失败的多帧证据目录同样计入上限。
 - 这些运行时文件包含角色名、聊天室/画面等信息，已在 `.gitignore` 中排除；不要提交或分享。
 
@@ -106,4 +107,4 @@
 
 - 查看所有参数：`.\.venv\Scripts\python.exe bot\run_bot.py --help`。
 - 常用参数：`--settings`、`--chat-settings`、`--nameplate`、`--lie-popup-template`、`--hp-potion`、`--mp-potion`、`--defense-buff-interval`、`--loot-sweep-interval`、`--loot-sweep-coverage`、`--capture-interval`、`--capture-limit-mb`、`--hp-probe-interval`、`--floor-dwell`、`--auto-pickup/--no-auto-pickup`、`--pickup-burst`、`--pickup-interval`、`--humanize/--no-humanize`、`--auto-solve-lie/--no-auto-solve-lie`、`--lie-max-seconds`。面板“阈值设置”会保存并优先于启动时的默认值；聊天功能则需要 `--chat-settings`。
-- 公开单元测试覆盖策略（含红药耗尽分支）、整层定时拾取／居中扫描范围／路过拾取、截图存储上限清理、共享阈值校验与运行中重载、上绳对位、聊天设置校验、DeepSeek 请求长度与密钥隔离、普通聊天提取与组队按钮检测、管理员桥限制/令牌保护、面板数据格式/面板互斥、下跳动作、红药探针与防御 buff、启动器/控制面板文件和缺少名牌时的快速失败；命令见 [SETUP.md](SETUP.md)。
+- 公开单元测试覆盖策略（含红药耗尽分支）、整层定时拾取／居中扫描范围／路过拾取、截图存储上限清理、共享阈值校验与运行中重载、上绳对位、聊天设置校验、DeepSeek 请求长度与密钥隔离、聊天 API／组队接受文本日志、普通聊天提取与组队按钮检测、管理员桥限制/令牌保护、面板数据格式/面板互斥、下跳动作、红药探针与防御 buff、启动器/控制面板文件和缺少名牌时的快速失败；命令见 [SETUP.md](SETUP.md)。

@@ -56,6 +56,10 @@
 - 配置保存在仓库下本地文件 `bot/chat_settings.json`，其中包含明文 API Key；“自动回复/自动接受组队邀请”开关也在此文件。该文件已加入 `.gitignore` 和发布包排除列表，**不要分享**。
 - API Key 不会写入日志；控制器只打印 `api_key=configured` 或 `missing`。
 - 启用自动回复后，当前这条普通聊天的发送者和内容会发送给 DeepSeek；聊天记录和回复也会出现在本地 `bot/logs/job_*.log` 中，并可能在截图中出现。游戏与 DeepSeek 的隐私条款均需自行确认。
+- 另有两个**追加写入、不自动轮转、不受截图上限清理影响**的 UTF-8 文本日志：
+  - `bot/logs/chat_history.log`：每次实际发出 DeepSeek API 请求后追加一行，记录本地时间、玩家、收到的话、生成的回复和状态；如果 API 失败会记录错误状态（不会记录 API Key）。回复真正输入并发送后，再追加一条 `[CHAT_SENT]` 记录。
+  - `bot/logs/party_accepts.log`：每次成功点击组队邀请的“确定”后追加一行，记录本地时间、累计接受次数和点击坐标；累计次数在重启后从文件恢复。
+  这些文件不随发布包分发，程序不会按大小清理它们；如需长期保留，请不要手动删除 `bot/logs` 下的这两个文件。
 - 关闭自动回复后不会调用 DeepSeek；关闭自动接受组队邀请后不会运行组队 OCR。所有功能依赖控制器带 `--chat-settings` 启动；面板会自动传入该参数。直接使用 `scripts\start.ps1` / `oneclick.ps1` 不会自动传入聊天设置；通过管理员桥手动启动时请加
   `--chat-settings bot\chat_settings.json`。
 

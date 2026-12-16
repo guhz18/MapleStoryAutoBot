@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import time
 
 import pytest
@@ -8,6 +9,7 @@ from PIL import Image, ImageDraw
 from bot import chat_assistant as ca
 from bot import chat_config, winio
 from bot import run_bot
+from bot.party_log import PartyAcceptLog
 
 
 def test_parse_normal_chat_line():
@@ -218,10 +220,12 @@ class _FakeIo:
         self.events.append(("click", x, y))
 
 
-def test_send_chat_reply_sequence(monkeypatch):
+def test_send_chat_reply_sequence(monkeypatch, tmp_path):
     bot = object.__new__(run_bot.LiveBot)
     bot.io = _FakeIo()
-    bot.chat = ca.ChatAssistant(None, None, lambda _message: None)
+    log_path = tmp_path / "chat_history.log"
+    bot.chat = ca.ChatAssistant(
+        None, None, lambda _message: None, chat_log_path=log_path)
     bot.jitter = lambda value, spread=0.2, lo=0.0: value
     logs = []
     bot.log = logs.append
@@ -238,12 +242,17 @@ def test_send_chat_reply_sequence(monkeypatch):
     ]
     assert ("type", "在") in bot.io.events
     assert any("chat reply sent to 桔子儿" in line for line in logs)
+    content = log_path.read_text(encoding="utf-8")
+    assert "[CHAT_SENT]" in content
+    assert 'speaker="桔子儿"' in content
 
 
-def test_accept_party_invite_clicks_ocr_point(monkeypatch):
+def test_accept_party_invite_clicks_ocr_point(monkeypatch, tmp_path):
     bot = object.__new__(run_bot.LiveBot)
     bot.io = _FakeIo()
     bot.chat = ca.ChatAssistant(None, None, lambda _message: None)
+    party_log = PartyAcceptLog(tmp_path / "party_accepts.log")
+    bot.party_accept_log = party_log
     bot.jitter = lambda value, spread=0.2, lo=0.0: value
     logs = []
     bot.log = logs.append
@@ -257,3 +266,47 @@ def test_accept_party_invite_clicks_ocr_point(monkeypatch):
 
     assert ("click", 812, 623) in bot.io.events
     assert any("party invite accepted" in line for line in logs)
+    content = party_log.path.read_text(encoding="utf-8")
+    assert "[AUTO_PARTY_ACCEPT]" in content
+    assert "count=1" in content
+    assert "click=812,623" in content
+    assert party_log.count == 1
+
+
+def test_responder_logs_api_dialogue(monkeypatch, tmp_path):
+    log_path = tmp_path / "chat_history.log"
+    assistant = ca.ChatAssistant(
+        None, None, lambda _message: None, chat_log_path=log_path)
+    assistant._config = {
+        "api_key": "sk-secret-log-test",
+        "auto_reply": True,
+        "accept_party": False,
+    }
+    monkeypatch.setattr(
+        ca, "request_deepseek_reply",
+        lambda key, speaker, message: "在的",
+    )
+    thread = threading.Thread(target=assistant._responder_loop, daemon=True)
+    thread.start()
+    assistant._inbox.put(ca.ChatMessage(
+        speaker="桔子儿", message="在吗", created=time.time()))
+    try:
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            with assistant._lock:
+                if assistant._pending_reply is not None:
+                    break
+            time.sleep(0.02)
+        assert assistant._pending_reply is not None
+    finally:
+        assistant._stop.set()
+        thread.join(1.0)
+    assistant.log_reply_sent("桔子儿", "在的")
+
+    content = log_path.read_text(encoding="utf-8")
+    assert "[CHAT_API]" in content
+    assert 'message="在吗"' in content
+    assert 'reply="在的"' in content
+    assert 'status="ok"' in content
+    assert "[CHAT_SENT]" in content
+    assert "sk-secret-log-test" not in content

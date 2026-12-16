@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
@@ -463,6 +464,7 @@ class ChatAssistant:
         log: Callable[[str], None],
         *,
         game_io_factory: Callable[[], Any] | None = None,
+        chat_log_path: str | Path | None = None,
     ):
         self.settings_path = (
             Path(settings_path).expanduser().resolve() if settings_path else None
@@ -470,6 +472,11 @@ class ChatAssistant:
         self.nameplate_path = Path(nameplate_path) if nameplate_path else None
         self.log = log
         self._game_io_factory = game_io_factory
+        self.chat_log_path = (
+            Path(chat_log_path).expanduser().resolve() if chat_log_path else None
+        )
+        self._chat_log_lock = threading.Lock()
+        self._chat_log_failed = False
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._config = chat_config.validate_chat_settings()
@@ -622,6 +629,31 @@ class ChatAssistant:
             return
         with self._lock:
             self._recent_sent.append((normal, time.time()))
+
+    def _write_chat_log(self, tag: str, **fields: Any) -> None:
+        """Append one human-readable, JSON-quoted event to the chat history log."""
+        if self.chat_log_path is None:
+            return
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        parts = [f"[{stamp}]", f"[{tag}]"]
+        for key, value in fields.items():
+            parts.append(f"{key}={json.dumps(str(value), ensure_ascii=False)}")
+        line = " ".join(parts) + "\n"
+        try:
+            self.chat_log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self._chat_log_lock:
+                with self.chat_log_path.open("a", encoding="utf-8") as stream:
+                    stream.write(line)
+        except OSError as exc:
+            if not self._chat_log_failed:
+                self._chat_log_failed = True
+                self.log(
+                    f"chat history log unavailable: {type(exc).__name__}: {exc}"
+                )
+
+    def log_reply_sent(self, speaker: str, text: str) -> None:
+        """Record a reply after the controller has successfully typed/sent it."""
+        self._write_chat_log("CHAT_SENT", speaker=speaker, reply=text)
 
     # ------------------------------------------------------------ reader side
     def _reader_loop(self) -> None:
@@ -999,14 +1031,30 @@ class ChatAssistant:
                     cfg["api_key"], item.speaker, item.message
                 )
             except ChatApiError as exc:
+                self._write_chat_log(
+                    "CHAT_API", speaker=item.speaker, message=item.message,
+                    reply="", status=f"error: {exc}",
+                )
                 self.log(f"chat API request failed for {item.speaker}: {exc}")
                 continue
             except Exception as exc:
+                self._write_chat_log(
+                    "CHAT_API", speaker=item.speaker, message=item.message,
+                    reply="", status=f"error: {type(exc).__name__}",
+                )
                 self.log(f"chat API request failed for {item.speaker}: "
                          f"{type(exc).__name__}")
                 continue
             if not reply:
+                self._write_chat_log(
+                    "CHAT_API", speaker=item.speaker, message=item.message,
+                    reply="", status="empty",
+                )
                 continue
+            self._write_chat_log(
+                "CHAT_API", speaker=item.speaker, message=item.message,
+                reply=reply, status="ok",
+            )
             now = time.time()
             pending = PendingReply(
                 text=reply,

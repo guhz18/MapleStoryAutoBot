@@ -32,6 +32,7 @@ from bot.policy import Action, ActionModel
 from bot import tuning
 from bot.chat_assistant import ChatAssistant
 from bot.capture_store import prune_captures
+from bot.party_log import PartyAcceptLog
 from bot.vision import Observation, Vision, find_player_dot, read_hud
 from bot.winio import GameIO, control_panel_open
 from bot.lie_handler import (
@@ -45,6 +46,8 @@ from bot.lie_handler import (
 
 LOG_DIR = ROOT / "bot" / "logs"
 CAPTURE_DIR = ROOT / "bot" / "captures"
+CHAT_HISTORY_LOG = LOG_DIR / "chat_history.log"
+PARTY_ACCEPT_LOG = LOG_DIR / "party_accepts.log"
 STATUS_FILE = ROOT / "bot" / "live_status.json"
 HISTORY_FILE = ROOT / "bot" / "live_history.csv"
 STOP_FILE = ROOT / "bot" / "STOP"
@@ -262,7 +265,9 @@ class LiveBot:
             getattr(args, "chat_settings", None),
             args.nameplate,
             self.log,
+            chat_log_path=CHAT_HISTORY_LOG,
         )
+        self.party_accept_log = PartyAcceptLog(PARTY_ACCEPT_LOG)
         if args.auto_solve_lie:
             preload_lie_solver(self.log)
 
@@ -1295,7 +1300,15 @@ class LiveBot:
         try:
             self.io.click_client(x, y, settle=0.18)
             self.chat.note_party_clicked()
-            self.log(f"party invite accepted (clicked confirm at {x},{y})")
+            total = None
+            accept_log = getattr(self, "party_accept_log", None)
+            if accept_log is not None:
+                try:
+                    total = accept_log.record((x, y))
+                except Exception as exc:
+                    self.log(f"party accept log write failed: {type(exc).__name__}: {exc}")
+            suffix = f" (total={total})" if total is not None else ""
+            self.log(f"party invite accepted (clicked confirm at {x},{y}){suffix}")
         except Exception as exc:
             self.log(f"party invite click failed: {type(exc).__name__}: {exc}")
 
@@ -1326,6 +1339,7 @@ class LiveBot:
             except Exception:
                 pass
             return
+        self.chat.log_reply_sent(reply.speaker, reply.text)
         self.log(f"chat reply sent to {reply.speaker}: {reply.text}")
 
     # --------------------------------------------------------------- actions

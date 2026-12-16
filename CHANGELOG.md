@@ -38,6 +38,12 @@ nameplate template; optional EasyMaple checkout is not included.
 - Added a configurable centered platform-scan percentage for the timed loot
   sweep (default 80%, leaving 10% safety margins at both ends) so knockback
   cannot push the character off the platform edge during pickup.
+- Added append-only UTF-8 text logs that are never auto-pruned:
+  `bot/logs/chat_history.log` records every actual DeepSeek API chat request
+  (local time, speaker, message, reply or error) plus successful send events,
+  and `bot/logs/party_accepts.log` records every auto-accepted invitation
+  with its time, cumulative count and click position. The party count resumes
+  from the log after a restart.
 - Periodic screenshots are off by default; captures are event-driven (start,
   level-up, floor-switch failure, recovery/descent failure, lie detector).
   The capture interval is configurable, and `bot/captures` images are pruned

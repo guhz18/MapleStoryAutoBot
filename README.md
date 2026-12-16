@@ -22,6 +22,7 @@ English summary: a Windows-only, screenshot-and-input research prototype for one
 - 面板顶部“阈值设置”可调红药/蓝药阈值（默认 50% / 0%）以及防御 buff、换层、定时拾取等重复周期；由本版面板启动的任务通过 `--settings` 实时读取设置，旧任务需重启一次。
 - 聊天助手：面板“聊天设置”可填写 DeepSeek API 密钥；程序用 OCR 读取底部普通同地图聊天（忽略喇叭、系统消息和自己的发言），让 DeepSeek 生成通常只有几个字、硬上限 100 字符的回复，并自动按 Enter、输入、Enter。发送者和聊天内容会传给 DeepSeek，回复按 API 用量计费，默认只处理启动之后的新消息。
 - 自动接受组队邀请：用 Windows OCR 找到带“邀请/组队”语义的确认窗口后点击“确定”；可在“聊天设置”里单独关闭。详细的配置、隐私和限制见 [docs/CHAT_ASSISTANT.md](docs/CHAT_ASSISTANT.md)。
+- 永久文本记录：每次实际调用 DeepSeek 的聊天会追加到 `bot/logs/chat_history.log`（时间、玩家、原文、回复或错误）；每次自动接受组队会追加到 `bot/logs/party_accepts.log`（时间、累计次数、点击位置）。它们不受截图上限影响、不自动轮转，也不进入 Git/发布包。
 - 截图默认改为**事件触发**（启动、升级、换层失败、恢复/下降失败、测谎等）；周期截图间隔可在“阈值设置”填入（0 为关闭）。`bot/captures` 图片总大小超过上限（默认 256 MB，可调）时自动删除最早截图，并至少保留最新一张；已有目录会在新版任务保存启动截图时按上限清理。
 - 测谎仪准备弹窗检测；可选地接入 EasyMaple 运动模型自动跟随透明图形；成功后识别模态提示并点击“确认”，失败时保存证据并安全停机。
 - 拟人化：随机动作/药水冷却、换层停留与空层切换抖动、安全间隙短暂停、定期轻微鼠标移动。
@@ -95,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\oneclick.ps1
 .\.venv\Scripts\python.exe .\scripts\build_release.py
 ```
 
-当前仓库包含 61 项可离线运行的测试，重点覆盖策略、整层定时拾取／居中扫描范围／路过拾取、截图存储上限清理、共享阈值校验与运行中重载、聊天设置校验/API 请求长度与密钥隔离、普通聊天提取与组队邀请按钮检测、桥接器安全、控制面板数据格式、面板互斥与焦点保护、下跳／红药探针／防御 buff、启动器文件和缺失模板时的启动保护。测谎求解器的离线/实机验证记录见 [docs/LIE_DETECTOR.md](docs/LIE_DETECTOR.md)；掉落物消失时间调研见 [docs/DROP_TIMING.md](docs/DROP_TIMING.md)；原始录屏、日志和截图不随仓库分发。
+当前仓库包含 63 项可离线运行的测试，重点覆盖策略、整层定时拾取／居中扫描范围／路过拾取、截图存储上限清理、共享阈值校验与运行中重载、聊天设置校验/API 请求长度与密钥隔离、聊天 API／组队接受文本日志、普通聊天提取与组队邀请按钮检测、桥接器安全、控制面板数据格式、面板互斥与焦点保护、下跳／红药探针／防御 buff、启动器文件和缺失模板时的启动保护。测谎求解器的离线/实机验证记录见 [docs/LIE_DETECTOR.md](docs/LIE_DETECTOR.md)；掉落物消失时间调研见 [docs/DROP_TIMING.md](docs/DROP_TIMING.md)；原始录屏、日志和截图不随仓库分发。
 
 ## 仓库结构
 
