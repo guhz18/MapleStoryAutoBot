@@ -14,6 +14,7 @@ def test_tuning_defaults_and_validation():
     assert values["mp_potion"] == 0
     assert values["defense_buff_interval"] == 240.0
     assert values["loot_sweep_interval"] == 60.0
+    assert values["loot_sweep_coverage"] == 80
     assert values["capture_interval"] == 0.0
     assert values["capture_limit_mb"] == 256
 
@@ -33,6 +34,8 @@ def test_tuning_defaults_and_validation():
         tuning.validate_tuning({"defense_buff_interval": 29})
     with pytest.raises(tuning.TuningError):
         tuning.validate_tuning({"capture_limit_mb": 16})
+    with pytest.raises(tuning.TuningError):
+        tuning.validate_tuning({"loot_sweep_coverage": 40})
 
 
 def test_tuning_file_roundtrip(tmp_path):
@@ -71,6 +74,7 @@ def test_apply_tuning_updates_model_and_args():
         "defense_buff_interval": 300.0, "hp_probe_interval": 9.0,
         "loot_sweep_interval": 75.0, "floor_dwell": 60.0,
         "empty_switch": 6.0, "pickup_interval": 0.5,
+        "loot_sweep_coverage": 85,
         "capture_interval": 300.0, "capture_limit_mb": 128,
     })
     bot.apply_tuning(values)
@@ -80,6 +84,8 @@ def test_apply_tuning_updates_model_and_args():
     assert bot.defense_buff_interval == 300.0
     assert bot.hp_probe_interval == 9.0
     assert bot.loot_sweep_interval == 75.0
+    assert bot.loot_sweep_coverage == 85
+    assert bot.args.loot_sweep_coverage == 85
     assert bot.args.floor_dwell == 60.0
     assert bot.args.empty_switch == 6.0
     assert bot.args.pickup_interval == 0.5
@@ -170,22 +176,24 @@ def test_loot_sweep_action_walks_platform_and_schedules(monkeypatch):
     assert any("walking third platform end to end" in line for line in bot.logs)
 
 
-def test_sweep_current_platform_visits_both_ends():
+def test_sweep_current_platform_uses_centered_scan_span():
     calls = []
     bot = object.__new__(run_bot.LiveBot)
     bot.sweep_leg = lambda target, direction, barrier, fall: (
         calls.append((target, direction, barrier, fall)) or True)
     assert bot.sweep_current_platform("third", (109.0, 174.5))
     assert calls == [
-        (145.0, "right", 171.5, 185.0),
-        (42.0, "left", 171.5, 185.0),
+        (134.7, "right", 171.5, 185.0),
+        (52.3, "left", 171.5, 185.0),
     ]
     calls.clear()
-    assert bot.sweep_current_platform("second", (70.0, 147.5))
+    assert bot.sweep_current_platform("second", (120.0, 147.5))
     assert calls == [
-        (64.0, "left", 145.0, 160.0),
-        (145.0, "right", 145.0, 160.0),
+        (136.9, "right", 145.0, 160.0),
+        (72.1, "left", 145.0, 160.0),
     ]
+    assert run_bot.platform_sweep_bounds("third", 100) == (42.0, 145.0)
+    assert run_bot.platform_sweep_bounds("missing", 80) is None
 
 
 def test_sweep_leg_walks_and_taps_without_falling(monkeypatch):
@@ -230,7 +238,7 @@ def test_sweep_leg_walks_and_taps_without_falling(monkeypatch):
     bot.sweep_sample = lambda: ((bot.x, bot.y), 96, 80)
 
     assert bot.sweep_current_platform("third", (bot.x, bot.y))
-    assert bot.x == 42.0
+    assert abs(bot.x - 52.3) <= 1.5
     assert "right" in bot.io.events and "left" in bot.io.events
     assert "z" in bot.io.events
     assert "alt" in bot.io.events

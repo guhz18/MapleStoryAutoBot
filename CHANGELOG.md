@@ -27,13 +27,17 @@ nameplate template; optional EasyMaple checkout is not included.
   bursts and a vertical jump, plus Z bursts when the route stands on the
   warning A-frame; the interval is configurable. Drop-lifetime research is
   documented in `docs/DROP_TIMING.md`.
-- The periodic pickup now clears the current second/third-floor platform end
-  to end: it walks while tapping Z, periodically jumps, pauses to pick on
-  yellow/black warning-barrier tops, and defers a due floor switch until the
-  sweep is done. The older opportunistic pass-by pickup remains enabled.
+- The periodic pickup now performs a centered sweep of the current
+  second/third-floor platform: it walks the safe middle span while tapping Z,
+  periodically jumps, pauses to pick on yellow/black warning-barrier tops,
+  and defers a due floor switch until the sweep is done. The older
+  opportunistic pass-by pickup remains enabled.
 - Fixed the bottom-to-third-floor rope alignment: the recovery controller now
   homes in on the minimap x=109 rope position with short correction taps
   instead of jumping repeatedly at x=107.54.
+- Added a configurable centered platform-scan percentage for the timed loot
+  sweep (default 80%, leaving 10% safety margins at both ends) so knockback
+  cannot push the character off the platform edge during pickup.
 - Periodic screenshots are off by default; captures are event-driven (start,
   level-up, floor-switch failure, recovery/descent failure, lie detector).
   The capture interval is configurable, and `bot/captures` images are pruned

@@ -130,6 +130,23 @@ def ground_rope_tap(x: float) -> tuple[str, float] | None:
     return direction, duration
 
 
+def platform_sweep_bounds(region: str, coverage_percent: float) -> tuple[float, float] | None:
+    """Return the centered scan span for a platform.
+
+    ``coverage_percent`` is the portion of the platform width to visit.  The
+    remainder is split evenly as a safety margin at both ends, keeping the
+    character away from the edges where knockback can drop it.
+    """
+    base = PLATFORM_SWEEP_BOUNDS.get(region)
+    if base is None:
+        return None
+    left, right = base
+    coverage = max(0.0, min(100.0, float(coverage_percent))) / 100.0
+    center = (left + right) / 2.0
+    half = (right - left) * coverage / 2.0
+    return center - half, center + half
+
+
 class LiveBot:
     def __init__(self, args: argparse.Namespace):
         self.args = args
@@ -169,6 +186,7 @@ class LiveBot:
         self.defense_buff_interval = float(args.defense_buff_interval)
         self.hp_probe_interval = float(args.hp_probe_interval)
         self.loot_sweep_interval = float(args.loot_sweep_interval)
+        self.loot_sweep_coverage = int(getattr(args, "loot_sweep_coverage", 80))
         self.capture_interval = float(getattr(args, "capture_interval", 0.0))
         self.capture_limit_mb = int(getattr(args, "capture_limit_mb", 256))
         settings_path = getattr(args, "settings", None)
@@ -326,6 +344,8 @@ class LiveBot:
         self.capture_limit_mb = int(values["capture_limit_mb"])
         self.args.capture_interval = self.capture_interval
         self.args.capture_limit_mb = self.capture_limit_mb
+        self.loot_sweep_coverage = int(values["loot_sweep_coverage"])
+        self.args.loot_sweep_coverage = self.loot_sweep_coverage
         now = time.time()
         if self.next_defense_buff_at:
             self.next_defense_buff_at = min(
@@ -1227,8 +1247,9 @@ class LiveBot:
         return False
 
     def sweep_current_platform(self, region: str, start_dot) -> bool:
-        """Clear one whole hunting platform, both ends, including barrier tops."""
-        bounds = PLATFORM_SWEEP_BOUNDS.get(region)
+        """Clear the centered scan span of one platform, including barrier tops."""
+        bounds = platform_sweep_bounds(
+            region, getattr(self, "loot_sweep_coverage", 80))
         if bounds is None:
             return False
         left, right = bounds
@@ -1953,6 +1974,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--loot-sweep-interval", type=float,
                     default=float(tuning.DEFAULT_TUNING["loot_sweep_interval"]),
                     help="seconds between periodic loot sweeps")
+    ap.add_argument("--loot-sweep-coverage", type=int,
+                    default=int(tuning.DEFAULT_TUNING["loot_sweep_coverage"]),
+                    help="percent of each platform to scan from its center (default 80)")
     ap.add_argument("--capture-interval", type=float,
                     default=float(tuning.DEFAULT_TUNING["capture_interval"]),
                     help="seconds between periodic captures; 0 captures only on events")
