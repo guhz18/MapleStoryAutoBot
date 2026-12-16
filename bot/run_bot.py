@@ -62,12 +62,13 @@ LOOT_SWEEP_FINISH_BURST = 8
 GROUND_ROPE_X = 109.0
 GROUND_ROPE_TOL = 0.70
 PLATFORM_SWEEP_BOUNDS = {
-    "second": (68.0, 131.0),
-    "third": (68.0, 131.0),
+    # Minimap x at the actual platform ends (with a small safety margin).
+    "second": (64.0, 145.0),
+    "third": (42.0, 145.0),
 }
 PLATFORM_SWEEP_BARRIER_Y = {"second": 145.0, "third": 171.5}
 PLATFORM_SWEEP_FALL_Y = {"second": 160.0, "third": 185.0}
-PLATFORM_SWEEP_LEG_TIMEOUT = 15.0
+PLATFORM_SWEEP_LEG_TIMEOUT = 30.0
 
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)

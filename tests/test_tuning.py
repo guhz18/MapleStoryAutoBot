@@ -177,14 +177,14 @@ def test_sweep_current_platform_visits_both_ends():
         calls.append((target, direction, barrier, fall)) or True)
     assert bot.sweep_current_platform("third", (109.0, 174.5))
     assert calls == [
-        (131.0, "right", 171.5, 185.0),
-        (68.0, "left", 171.5, 185.0),
+        (145.0, "right", 171.5, 185.0),
+        (42.0, "left", 171.5, 185.0),
     ]
     calls.clear()
     assert bot.sweep_current_platform("second", (70.0, 147.5))
     assert calls == [
-        (68.0, "left", 145.0, 160.0),
-        (131.0, "right", 145.0, 160.0),
+        (64.0, "left", 145.0, 160.0),
+        (145.0, "right", 145.0, 160.0),
     ]
 
 
@@ -230,7 +230,7 @@ def test_sweep_leg_walks_and_taps_without_falling(monkeypatch):
     bot.sweep_sample = lambda: ((bot.x, bot.y), 96, 80)
 
     assert bot.sweep_current_platform("third", (bot.x, bot.y))
-    assert bot.x == 68.0
+    assert bot.x == 42.0
     assert "right" in bot.io.events and "left" in bot.io.events
     assert "z" in bot.io.events
     assert "alt" in bot.io.events
