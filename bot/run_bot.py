@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT))
 
 from bot.policy import Action, ActionModel
 from bot import tuning
+from bot.chat_assistant import ChatAssistant
 from bot.vision import Observation, Vision, find_player_dot, read_hud
 from bot.winio import GameIO, control_panel_open
 from bot.lie_handler import (
@@ -207,6 +208,11 @@ class LiveBot:
         if self.settings_path:
             self.load_tuning()
         self.next_loot_sweep_at = time.time() + self.loot_sweep_interval
+        self.chat = ChatAssistant(
+            getattr(args, "chat_settings", None),
+            args.nameplate,
+            self.log,
+        )
         if args.auto_solve_lie:
             preload_lie_solver(self.log)
 
@@ -1077,6 +1083,56 @@ class LiveBot:
                         self.jitter(0.075, 0.30, lo=0.045))
             self.pickup_taps += 1
 
+    def accept_party_invite(self) -> None:
+        """Click the confirm button of a detected party invitation."""
+        click = self.chat.take_party_click(time.time())
+        if click is None:
+            return
+        if not self.io.ensure_foreground(timeout=0.6):
+            self.log("party invite accept skipped: game lost foreground")
+            return
+        self.io.update_rect()
+        _x, _y, width, height = self.io.client
+        x, y = (int(round(click[0])), int(round(click[1])))
+        if not (0 <= x < width and 0 <= y < height):
+            self.log(f"party invite click skipped: point ({x},{y}) outside client {width}x{height}")
+            return
+        try:
+            self.io.click_client(x, y, settle=0.18)
+            self.chat.note_party_clicked()
+            self.log(f"party invite accepted (clicked confirm at {x},{y})")
+        except Exception as exc:
+            self.log(f"party invite click failed: {type(exc).__name__}: {exc}")
+
+    def send_chat_reply(self) -> None:
+        """Open the chat bar, type one bounded reply, and send it with Enter."""
+        reply = self.chat.take_reply(time.time())
+        if reply is None:
+            return
+        if not self.io.ensure_foreground(timeout=0.8):
+            self.chat.restore_reply(reply)
+            self.log("chat reply skipped: game lost foreground")
+            return
+        self.chat.suppress_chat(5.0)
+        self.chat.note_sent_reply(reply.text)
+        try:
+            self.io.tap("enter", self.jitter(0.06, 0.20, lo=0.04), 0.0)
+            time.sleep(self.jitter(0.30, 0.25, lo=0.22))
+            self.io.type_text(
+                reply.text,
+                char_delay=self.jitter(0.008, 0.50, lo=0.004),
+            )
+            time.sleep(self.jitter(0.10, 0.30, lo=0.05))
+            self.io.tap("enter", self.jitter(0.06, 0.20, lo=0.04), 0.10)
+        except Exception as exc:
+            self.log(f"chat reply input failed: {type(exc).__name__}: {exc}")
+            try:
+                self.io.tap("escape", 0.05, 0.05)
+            except Exception:
+                pass
+            return
+        self.log(f"chat reply sent to {reply.speaker}: {reply.text}")
+
     # --------------------------------------------------------------- actions
     def execute(self, action: Action, obs: Observation, now: float) -> Observation | None:
         kind = action.kind
@@ -1094,6 +1150,12 @@ class LiveBot:
         elif kind not in ("attack", "wait"):
             self.release_ctrl()
         if kind == "stop":
+            return None
+        if kind == "accept_party":
+            self.accept_party_invite()
+            return None
+        if kind == "chat_reply":
+            self.send_chat_reply()
             return None
         if kind == "drop_down":
             self.drop_through_platform()
@@ -1378,12 +1440,14 @@ class LiveBot:
         self.save_capture(img, f"start_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png")
         self.log(f"live bot started on {self.floor}: dot={tuple(round(v, 2) for v in obs.dot)} "
                  f"player={obs.player} hp={obs.hp} mp={obs.mp} exp={obs.exp:.2f}% dry={self.potions_are_dry()}")
+        self.chat.start()
         next_capture = time.time() + 60.0
         last_exp = obs.exp
 
         while True:
             now = time.time()
             self.load_tuning()
+            self.chat.refresh()
             if self.requested_stop():
                 self.log(f"stop requested: {self.stop_reason}")
                 break
@@ -1548,7 +1612,10 @@ class LiveBot:
 
             lo, hi = 68.0, 128.0
             action = None
-            if self.dry_rest_mode:
+            if self.chat.party_click_due(now):
+                action = Action("accept_party", reason="confirming party invitation",
+                                score=1650.0)
+            elif self.dry_rest_mode:
                 if region not in SAFE_REST_REGIONS:
                     if self.sitting:
                         action = Action("stand", reason="standing to move to the bottom rest floor",
@@ -1571,6 +1638,11 @@ class LiveBot:
             elif self.defense_buff_due(now, obs.player is not None):
                 action = Action("buff_defense", reason="refresh defense buff",
                                 score=1500.0)
+            elif (not self.sitting and obs.player is not None
+                  and obs.hp > self.model.hp_potion_threshold
+                  and self.chat.reply_due(now)):
+                action = Action("chat_reply", reason="short nearby chat reply",
+                                score=1475.0)
             elif self.loot_sweep_due(now, player_visible=obs.player is not None,
                                       region=region, hp=obs.hp):
                 action = Action("loot_sweep", reason="periodic pickup sweep",
@@ -1654,6 +1726,8 @@ def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--settings", default=None,
                     help="tuning JSON path (the control panel supplies this for live tuning)")
+    ap.add_argument("--chat-settings", default=None,
+                    help="chat-assistant JSON path (API key and auto-reply/party switches)")
     ap.add_argument("--seconds", type=float, default=0.0,
                     help="stop after N seconds (0 = run until STOP/F9)")
     ap.add_argument("--max-runtime", type=float, default=0.0)
@@ -1913,9 +1987,17 @@ def _run_with_lie_solver(bot) -> int:
 
 
 if __name__ == "__main__":
+    bot = None
     try:
-        bot = LiveBot(parse_args())
-    except (FileNotFoundError, RuntimeError) as exc:
-        print(f"Startup failed: {exc}", file=sys.stderr)
-        sys.exit(2)
-    sys.exit(_run_with_lie_solver(bot))
+        try:
+            bot = LiveBot(parse_args())
+        except (FileNotFoundError, RuntimeError) as exc:
+            print(f"Startup failed: {exc}", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(_run_with_lie_solver(bot))
+    finally:
+        if bot is not None:
+            try:
+                bot.chat.stop()
+            except Exception:
+                pass

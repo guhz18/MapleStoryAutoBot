@@ -13,6 +13,10 @@ GUI. Their own licenses apply.
 | OpenCV (`opencv-python`) | Screen/image processing; GUI crop tool | Apache-2.0 |
 | Pillow | Screenshot handling | HPND |
 | mss | Fast capture used by the lie-detector runner | MIT |
+| RapidOCR (`rapidocr-onnxruntime`) / PP-OCR models | Offline text recognition of the game chat bar | Apache-2.0 (verify upstream/model terms) |
+| ONNX Runtime | Inference engine used by RapidOCR | MIT |
+| Windows Runtime Python projection (`winrt-*`) | Access to the Windows built-in OCR engine for party-invite dialogs | MIT |
+| Windows OCR / Chinese OCR language pack | Built-in OS text recognition used for party invites | Microsoft Windows terms and installed language-pack terms |
 | PyTorch (optional) | Inference backend for EasyMaple's solver | BSD-3-Clause |
 | pytest (development only) | Unit tests | MIT |
 
@@ -21,8 +25,21 @@ Links for verification: [NumPy license](https://numpy.org/doc/stable/license.htm
 [Pillow license](https://github.com/python-pillow/Pillow/blob/main/LICENSE),
 [mss license](https://github.com/BoboTiG/python-mss/blob/master/LICENSE),
 [PyTorch license](https://github.com/pytorch/pytorch/blob/main/LICENSE),
+[RapidOCR license](https://github.com/RapidAI/RapidOCR/blob/main/LICENSE),
+[ONNX Runtime license](https://github.com/microsoft/onnxruntime/blob/main/LICENSE),
+[pywinrt license](https://github.com/pywinrt/pywinrt/blob/main/LICENSE),
 [Python license](https://docs.python.org/3/license.html),
 [Tcl/Tk license](https://www.tcl.tk/software/tcltk/license.html).
+
+## DeepSeek API and chat content
+
+The optional chat assistant calls the third-party DeepSeek API
+(<https://api-docs.deepseek.com/>) using an API key supplied and stored locally
+by the user. The API key and chat content are not included in this repository;
+when enabled, the current normal-chat sender name/content is sent to DeepSeek
+to generate a reply. Users are responsible for checking DeepSeek's terms,
+privacy policy, availability and API charges. This project does not bundle the
+DeepSeek model or API credentials.
 
 ## EasyMaple
 

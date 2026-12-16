@@ -403,6 +403,8 @@ _STATE_LABELS = {
     "probe_hp": "试喝红药",
     "buff_defense": "补防御",
     "loot_sweep": "定时拾取",
+    "accept_party": "接受组队",
+    "chat_reply": "自动回复",
     "stop": "停止",
     "starting": "启动中",
 }

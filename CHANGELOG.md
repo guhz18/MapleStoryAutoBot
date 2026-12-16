@@ -32,6 +32,21 @@ nameplate template; optional EasyMaple checkout is not included.
   periodic-pickup, dry-potion probe, floor dwell, empty-floor switch and
   pickup intervals are editable. Values are saved atomically to the ignored
   `bot/tuning.json` and reloaded by controllers started with `--settings`.
+- Optional nearby-chat assistant: a new “聊天设置” dialog stores a DeepSeek API
+  key locally (ignored `bot/chat_settings.json`), reads the game's normal
+  bottom chat bar with RapidOCR, and asks DeepSeek for a very short Chinese
+  reply (hard 100-character cap, 64 output tokens, no chat history). Replies
+  are typed via Enter + Unicode SendInput + Enter with API rate limits and no
+  retry on errors.
+- Automatic party-invite confirmation using Windows OCR: when OCR sees an
+  invite prompt containing “邀请” plus a party/team term and a nearby
+  “确定/确认/接受/同意/是” button, the controller clicks it. It ignores
+  bare “join” prompts that name family/guild/friend/trade targets, and
+  requires a second cancel-style button for matches inside the chat bar.
+- Added the chat/party runtime dependencies (`rapidocr-onnxruntime`,
+  `onnxruntime`, and the Windows Runtime Python OCR projection) to
+  `requirements.txt`; the setup scripts install them, and the environment
+  checker reports missing OCR support.
 - Humanisation: randomized floor dwell/empty switch timing, short safe
   pauses, occasional cursor fidgets.
 - Lie-detector preparation detection, optional motion-solver auto-response,
@@ -69,4 +84,8 @@ nameplate template; optional EasyMaple checkout is not included.
 - Auto pickup and the timed pulse are blind to item types and only cover
   nearby drops plus the known A-frame route; no full-map item navigation,
   automatic restocking, top-floor ascent, or other anti-bot test variants.
+- Chat/party automation is opt-in via `--chat-settings` and depends on OCR
+  language support plus the user's DeepSeek account. It only reads the normal
+  bottom chat bar (not overhead bubbles, whispers, or party chat formats) and
+  the party OCR path was not live-tested against a real invitation popup.
 - A repository-wide license has not been selected yet.

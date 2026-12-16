@@ -34,6 +34,17 @@ def main() -> int:
         except Exception as exc:
             line(False, f"{label} is not importable: {exc}")
 
+    for module_name, label in (
+        ("rapidocr_onnxruntime", "RapidOCR (nearby-chat OCR)"),
+        ("winrt.windows.media.ocr", "Windows OCR (party-invite detection)"),
+    ):
+        try:
+            importlib.import_module(module_name)
+            line(True, label)
+        except Exception as exc:
+            line(None, f"{label} is not importable ({exc}); "
+                       "chat/party automation will be disabled until requirements are installed")
+
     for rel in ("bot/lie_detector.png", "bot/lie_success_dialog.png",
                 "bot/nameplate.png"):
         path = ROOT / rel

@@ -6,3 +6,14 @@ numpy>=1.26,<3
 opencv-python>=4.9,<6
 Pillow>=10,<13
 mss>=9,<11
+
+# Nearby-chat OCR and the Windows built-in OCR bridge used for party invites.
+rapidocr-onnxruntime>=1.4,<2
+winrt-runtime>=3.2,<4
+winrt-Windows.Foundation>=3.2,<4
+winrt-Windows.Foundation.Collections>=3.2,<4
+winrt-Windows.Globalization>=3.2,<4
+winrt-Windows.Graphics.Imaging>=3.2,<4
+winrt-Windows.Media.Ocr>=3.2,<4
+winrt-Windows.Storage>=3.2,<4
+winrt-Windows.Storage.Streams>=3.2,<4

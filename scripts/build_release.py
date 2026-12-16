@@ -24,6 +24,7 @@ EXCLUDED_FILES = {
     "bot/live_status.json", "bot/live_history.csv",
     "bot/STOP", "bot/FORCE_DRY", "bot/FORCE_BLUE_DRY",
     "bot/tuning.json", "bot/tuning.json.tmp",
+    "bot/chat_settings.json", "bot/chat_settings.json.tmp",
     "bot/nameplate.png",
 }
 EXCLUDED_SUFFIXES = {".pyc", ".pyo", ".pem", ".key", ".env",

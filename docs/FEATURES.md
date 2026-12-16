@@ -85,14 +85,24 @@
 - 遥测区显示最近任务的 HP/MP、动作、楼层、同层目标数以及数据年龄；当 `live_status.json` 超过阈值未更新时标记 `LAG`/`NO SIGNAL`。
 - 顶部“阈值设置”打开模态调参窗口：包含红/蓝药阈值，以及防御 buff、定时拾取、红药探测、换层停留、空层切换和自动拾取间隔。输入会按字段范围校验；保存写入 `bot/tuning.json`（已在 `.gitignore` 和发布构建中排除）。
 - 由新版面板启动的挂机任务会带 `--settings <路径>`，控制器在主循环读取文件修改时间并实时应用校准后的值；已有任务如果是更早版本启动，需重启一次才会读取设置。面板打开/后台期间游戏失焦，切回游戏后新设置才会进入控制器主循环。
+- 顶部“聊天设置”打开聊天/组队配置窗口：填写 DeepSeek API Key，开关自动回复和自动接受组队邀请；保存写入本地 `bot/chat_settings.json`（含明文密钥，已排除出 Git/发布包）。面板启动任务时同时传入 `--chat-settings`；完整行为、隐私和限制见 [CHAT_ASSISTANT.md](CHAT_ASSISTANT.md)。
 - 任务区显示最近 8 条管理员桥任务（运行/已完成/异常退出）；点击任务切换日志。日志区固定显示最后 80 行，将错误、警告、成功与普通行分色；面板每约 1.2 秒刷新。
 - 动作：“启动挂机”先检查窗口、模板并执行完整 `tools/check_setup.py`，需要时请求 UAC，成功后自动把游戏切回前台；“停止挂机”写入 `bot/STOP` 让任务安全退出，8 秒未退出后可“强制结束”。
 - 页脚入口：环境自检、截取名牌（任务运行中禁用）、日志文件夹、应用边界。关闭面板不停止任务；任务运行时关闭会询问是否先返回游戏；游戏失焦会暂停输入，职责和状态都显示在链路区。
 - 同一 Windows 会话只允许一个面板实例；再次双击会聚焦现有窗口。`--demo` 使用合成数据展示相同布局，所有动作都不会作用到真实任务；`--screenshot PATH` 是内部预览生成工具，不参与正常启动。
 - 面板的互斥体同时用于通知控制器“操作者在管理会话”：任务运行在更新后的代码时，打开面板不会触发自动焦点抢夺；旧版本已启动的任务需重启后才会采用该行为。
 
-## 9. 启动参数与测试
+## 9. 聊天自动回复与组队邀请
+
+- 只读取客户端底部那一条普通聊天（本客户端为灰底粉字、`玩家名 : 内容`）；色条喇叭和不符合格式的系统消息会被跳过。使用 RapidOCR 识别，并忽略自己的发言；启动时显示的旧聊天行不会触发回复。
+- 新消息通过 DeepSeek Chat API（`deepseek-chat`）生成一句短中文回复：只发送当前发送者名和消息，不发送历史；请求限制为 `max_tokens=64`，返回后去掉换行/链接/引号并按 100 字符硬截断。API 请求有 4 秒全局间隔、同一发送者 20 秒冷却；回复 20 秒未发出会过期；失败时不回复。
+- 回复会用 Enter 打开聊天栏、Windows `SendInput` 输入 Unicode 文本、再按 Enter 发送；需要前台和足够 HP，不依赖剪贴板。
+- 组队邀请：约每 0.85 秒用 Windows OCR 扫描一次；只有同时看到带“邀请 + 队伍/组队”语义的提示和附近的“确定/确认/接受/同意/是”按钮时才点击；仅写“邀请你加入…”的提示会排除家族/公会/好友/交易等对象。聊天栏区域的邀请还必须附近有取消类按钮以避免误点聊天文字。
+- 这些 OCR/API 功能为可选能力：依赖缺失或 API Key 未配置时只记录警告并跳过，不会阻止核心挂机。面板“聊天设置”可分别关闭自动回复和自动接受；任务必须由新版面板带 `--chat-settings` 启动。
+- 详细配置、依赖、隐私和未实机验证限制见 [CHAT_ASSISTANT.md](CHAT_ASSISTANT.md)；当前只处理聊天栏，不识别头顶气泡或私聊。
+
+## 10. 启动参数与测试
 
 - 查看所有参数：`.\.venv\Scripts\python.exe bot\run_bot.py --help`。
-- 常用参数：`--settings`、`--nameplate`、`--lie-popup-template`、`--hp-potion`、`--mp-potion`、`--defense-buff-interval`、`--loot-sweep-interval`、`--hp-probe-interval`、`--floor-dwell`、`--auto-pickup/--no-auto-pickup`、`--pickup-burst`、`--pickup-interval`、`--humanize/--no-humanize`、`--auto-solve-lie/--no-auto-solve-lie`、`--lie-max-seconds`。面板“阈值设置”会保存并优先于启动时的默认值。
-- 公开单元测试覆盖策略（含红药耗尽分支）、拾取连按／定时拾取、共享阈值校验与运行中重载、管理员桥限制/令牌保护、面板数据格式/面板互斥、下跳动作、红药探针与防御 buff、启动器/控制面板文件和缺少名牌时的快速失败；命令见 [SETUP.md](SETUP.md)。
+- 常用参数：`--settings`、`--chat-settings`、`--nameplate`、`--lie-popup-template`、`--hp-potion`、`--mp-potion`、`--defense-buff-interval`、`--loot-sweep-interval`、`--hp-probe-interval`、`--floor-dwell`、`--auto-pickup/--no-auto-pickup`、`--pickup-burst`、`--pickup-interval`、`--humanize/--no-humanize`、`--auto-solve-lie/--no-auto-solve-lie`、`--lie-max-seconds`。面板“阈值设置”会保存并优先于启动时的默认值；聊天功能则需要 `--chat-settings`。
+- 公开单元测试覆盖策略（含红药耗尽分支）、拾取连按／定时拾取、共享阈值校验与运行中重载、聊天设置校验、DeepSeek 请求长度与密钥隔离、普通聊天提取与组队按钮检测、管理员桥限制/令牌保护、面板数据格式/面板互斥、下跳动作、红药探针与防御 buff、启动器/控制面板文件和缺少名牌时的快速失败；命令见 [SETUP.md](SETUP.md)。

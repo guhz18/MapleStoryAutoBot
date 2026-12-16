@@ -10,7 +10,7 @@
 powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 ```
 
-脚本会在仓库根目录创建 `.venv` 并安装 `requirements.txt`。没有 `-WithLieSolver` 开关时不会下载 PyTorch。
+脚本会在仓库根目录创建 `.venv` 并安装 `requirements.txt`（包含聊天/组队 OCR 所需的 RapidOCR、ONNX Runtime 和 Windows WinRT OCR 桥接包）。没有 `-WithLieSolver` 开关时不会下载 PyTorch。
 
 也可以跳过本节的首次手动安装：第一次双击 `StartBot.cmd` 时，它会自动检测并运行同一安装脚本，然后再打开控制面板。
 
@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 | 坐下/站起 | `=` |
 | 手动停止自动挂机 | F9 |
 
-注：F9 是控制器自身的停止键，通过全局按键状态读取。X/C 以游戏内允许的攻速连发，依赖“按住”行为；键位或技能消耗与验证版不同会导致策略失误。红药默认在 HP ≤ 50% 时喝，蓝药默认在 MP ≤ 0% 时喝；两个阈值以及各循环周期可在面板顶部的“阈值设置”中修改。
+注：F9 是控制器自身的停止键，通过全局按键状态读取。X/C 以游戏内允许的攻速连发，依赖“按住”行为；键位或技能消耗与验证版不同会导致策略失误。红药默认在 HP ≤ 50% 时喝，蓝药默认在 MP ≤ 0% 时喝；两个阈值以及各循环周期可在面板顶部的“阈值设置”中修改。聊天自动回复与自动接受组队邀请在顶部“聊天设置”中配置，详见 [CHAT_ASSISTANT.md](CHAT_ASSISTANT.md)。
 
 ## 3. 创建角色名牌模板
 
@@ -98,6 +98,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 - **任务队列**：最近任务的运行/退出状态，点击任务切换日志；
 - **运行日志**：最近 80 行、带时间戳与颜色分级；页脚可打开完整日志文件夹；
 - **阈值设置**：顶部入口打开红/蓝药阈值和循环周期编辑窗口；保存到本地 `bot\tuning.json`。新版面板启动任务时自动传 `--settings`，控制器会读取修改并应用；旧任务需重启一次。该文件已在 `.gitignore` 中排除，不进入发布包；
+- **聊天设置**：顶部入口填写 DeepSeek API Key 并开关自动回复/自动接受组队邀请；保存到本地 `bot\chat_settings.json`（明文 Key，已排除出 Git/发布包）。面板启动任务时自动传 `--chat-settings`；未填写 Key 时自动回复不会发起 API 请求。需要联网和有效 API 额度，完成设置步骤见 [CHAT_ASSISTANT.md](CHAT_ASSISTANT.md)；
 - **环境自检 / 截取名牌**入口；启动失败或缺失名牌时给出可操作提示；
 - **停止挂机**：写入 `bot\STOP` 让任务安全退出；若超过 8 秒仍未退出会启用“强制结束”；
 - 关闭面板**不会停止任务**。若任务在跑，关闭时会询问是否先返回游戏；直接切走窗口导致的失焦会暂停输入，点“返回游戏”恢复。
@@ -143,7 +144,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\oneclick.ps1
 .\.venv\Scripts\python.exe .\bot\admin_client.py run bot/run_bot.py --no-humanize --floor-dwell 45
 ```
 
-如果手动任务也要跟随面板保存的阈值/周期，在命令末尾加 `--settings bot\tuning.json`；面板本身会自动传入该参数。设置文件的读写、范围校验和失败保留逻辑见 [FEATURES.md](FEATURES.md) 与 [BOUNDARIES.md](BOUNDARIES.md)。
+如果手动任务也要跟随面板保存的阈值/周期，在命令末尾加 `--settings bot\tuning.json`；要使用聊天/组队功能，加 `--chat-settings bot\chat_settings.json`。面板本身会自动传入这两个参数。设置文件的读写、范围校验和失败保留逻辑见 [FEATURES.md](FEATURES.md) 与 [BOUNDARIES.md](BOUNDARIES.md)。
 
 当前发布版的 `bot/admin_bridge.py` 默认只允许通过桥启动 `bot/run_bot.py`。不要将桥端口或 `admin_token.txt` 暴露给其他人。
 
@@ -173,9 +174,9 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 - `bot\logs\`：管理员桥任务日志；
 - `bot\captures\`：启动、定期、失败和测谎证据截图/帧。
 
-控制面板自己的异常栈写入 `bot\logs\dashboard.log`。它不会记录管理员桥 token。
+控制面板自己的异常栈写入 `bot\logs\dashboard.log`。它不会记录管理员桥 token；聊天设置日志不记录 API Key。
 
-这些文件包含角色名、聊天内容和游戏画面，已在 `.gitignore` 中排除。不要公开上传。
+这些文件包含角色名、聊天内容和游戏画面，已在 `.gitignore` 中排除。不要公开上传；`bot\chat_settings.json` 含明文 API Key，同样不要上传。启用聊天自动回复时，当前普通聊天的发送者名与内容会发送给 DeepSeek API。
 
 离线单元测试：
 
@@ -204,4 +205,7 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 | 防御 buff 没有续上 | 确认数字键 `1` 绑定的是该 buff 且已学会/还有可用次数；控制器默认每 240 秒只按一次（可在“阈值设置”调整），不检测 buff 图标，也可能会因冷却或 MP 不足而失败；旧任务需重启以读取新周期。 |
 | 蓝药没有按预期喝 | 默认蓝药阈值是 0%，只有 MP 读数到 0% 才会按 Insert；如需更早喝，在“阈值设置”里把蓝药阈值调高。该设置对旧任务需重启生效。 |
 | 测谎准备弹窗出现但程序仍继续 | 先查 `bot\logs\job_*.log` 是否报模板或焦点错误。未装 EasyMaple 时不会解谜，会安全停机。 |
+| 自动回复没有反应 | 先在“聊天设置”确认填了 API Key 且“自动回复附近聊天”开启；查看 `bot\logs\job_*.log` 是否有 `chat settings applied`、`no API key` 或 OCR/API 错误。聊天栏必须是本客户端灰底粉字的普通聊天；旧任务需要重启。 |
+| 组队邀请没有自动点确定 | 确认“自动接受组队邀请”开启、Windows 已安装简体中文 OCR 语言包，并查看日志是否有 `party invitation detected`。弹窗文案/按钮若不是“确定/确认/接受/同意/是”等词，OCR 无法匹配；请提供弹窗截图用于校准。已在一个队伍中时不会收到新邀请。 |
+| 聊天/组队 OCR 显示缺依赖 | 运行 `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` 或重新执行 `scripts\setup.ps1`；Linux/非 Windows 不在支持范围。 |
 | 游戏卡住或被抬到小黑屋 | 立即按 F9 或创建 `bot\STOP`，检查小黑屋/处罚提示，不要依赖自动解除。 |

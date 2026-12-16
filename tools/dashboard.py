@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
 from tools import panel_data as data  # noqa: E402
 from bot.panel_state import PANEL_MUTEX_NAME  # noqa: E402
 from bot import tuning  # noqa: E402
+from bot import chat_config  # noqa: E402
 
 import tkinter as tk  # noqa: E402
 from tkinter import font as tkfont  # noqa: E402
@@ -177,6 +178,11 @@ class HoverButton(tk.Frame):
 
     def set_text(self, text: str):
         self.label.configure(text=text)
+
+    def set_variant(self, variant: str):
+        self._variant = variant
+        self._hover = False
+        self._paint()
 
 
 class NumberStepper(tk.Frame):
@@ -675,6 +681,243 @@ class TuningDialog(tk.Toplevel):
         self.destroy()
 
 
+class ChatSettingsDialog(tk.Toplevel):
+    """Modal editor for the local DeepSeek key and chat/party switches."""
+
+    def __init__(self, app, values=None, warning: str | None = None):
+        super().__init__(app.root)
+        self.app = app
+        self.result = None
+        self.values = chat_config.validate_chat_settings(values or {})
+        self.auto_reply = bool(self.values["auto_reply"])
+        self.accept_party = bool(self.values["accept_party"])
+        self._show_key = False
+        self.withdraw()
+        self.title("Maple Auto")
+        self.configure(bg=BG)
+        self.resizable(False, False)
+        self.transient(app.root)
+        if ICON_PATH.is_file():
+            try:
+                self.iconbitmap(default=str(ICON_PATH))
+            except tk.TclError:
+                pass
+
+        outer = tk.Frame(self, bg=SURFACE, highlightbackground=BORDER,
+                         highlightthickness=1)
+        outer.pack(fill="both", expand=True, padx=px(8), pady=px(8))
+        body = tk.Frame(outer, bg=SURFACE)
+        body.pack(fill="both", expand=True, padx=px(22), pady=px(18))
+
+        top = tk.Frame(body, bg=SURFACE)
+        top.pack(fill="x")
+        tk.Frame(top, bg=LIME, width=px(24), height=px(3)).pack(
+            side="left", padx=(0, px(8)))
+        tk.Label(top, text="CONTROL ROOM / CHAT + PARTY", bg=SURFACE, fg=DIM,
+                 font=app.fonts["kicker"]).pack(side="left")
+
+        tk.Label(body, text="聊天与组队", bg=SURFACE, fg=TEXT, anchor="w",
+                 justify="left", font=app.fonts["dialog_title"]).pack(
+            fill="x", pady=(px(12), px(7)))
+        tk.Label(
+            body,
+            text="自动回复同地图玩家的普通聊天，并自动接受组队邀请。"
+                 "聊天内容会发送给 DeepSeek 生成一句很短的中文回复。",
+            bg=SURFACE, fg=MUTED, anchor="w", justify="left",
+            font=app.fonts["body"], wraplength=px(690),
+        ).pack(fill="x")
+
+        card = tk.Frame(body, bg=SURFACE_ALT, highlightbackground=BORDER,
+                        highlightthickness=1)
+        card.pack(fill="both", expand=True, pady=(px(14), 0))
+        inner = tk.Frame(card, bg=SURFACE_ALT)
+        inner.pack(fill="both", expand=True, padx=px(14), pady=px(12))
+
+        tk.Label(inner, text="DEEPSEEK API", bg=SURFACE_ALT, fg=DIM,
+                 font=app.fonts["micro"]).pack(anchor="w")
+        tk.Label(inner, text="API 密钥", bg=SURFACE_ALT, fg=TEXT,
+                 font=app.fonts["body_bold"]).pack(anchor="w", pady=(px(2), px(2)))
+        tk.Label(
+            inner,
+            text="仅保存在本机 bot\\chat_settings.json，不写入日志、不进 Git/发布包；"
+                 "运行中的新版任务会读取保存后的设置。",
+            bg=SURFACE_ALT, fg=MUTED, anchor="w", justify="left",
+            font=app.fonts["small"], wraplength=px(640),
+        ).pack(anchor="w", pady=(0, px(6)))
+
+        key_row = tk.Frame(inner, bg=SURFACE_ALT)
+        key_row.pack(fill="x")
+        self.key_var = tk.StringVar(master=app.root, value=self.values["api_key"])
+        key_box = tk.Frame(key_row, bg=INSET, highlightbackground=BORDER,
+                           highlightthickness=1)
+        key_box.pack(side="left", fill="x", expand=True)
+        self.key_entry = tk.Entry(
+            key_box, textvariable=self.key_var, show="•", width=48,
+            bg=INSET, fg=TEXT, insertbackground=TEXT, relief="flat", bd=0,
+            highlightthickness=0, font=app.fonts["mono"],
+            selectbackground=LIME, selectforeground=INK,
+        )
+        self.key_entry.pack(side="left", fill="x", expand=True, padx=px(8), pady=px(6))
+        self.show_key_button = HoverButton(
+            key_row, "显示", self._toggle_key_visibility, variant="secondary",
+            font=app.fonts["small_bold"], padx=10, pady=5,
+        )
+        self.show_key_button.pack(side="left", padx=(px(8), 0))
+        self.key_entry.bind("<FocusIn>", lambda _event: self.key_entry.after_idle(
+            self.key_entry.selection_range, 0, "end"))
+
+        divider = tk.Frame(inner, bg=BORDER, height=1)
+        divider.pack(fill="x", pady=px(12))
+        tk.Label(inner, text="AUTOMATION", bg=SURFACE_ALT, fg=DIM,
+                 font=app.fonts["micro"]).pack(anchor="w")
+
+        self.reply_button = self._build_toggle(
+            inner, "自动回复附近聊天",
+            "只读取底部普通同图聊天（灰色背景、粉色文字）；忽略喇叭、系统消息和自己的消息。",
+            self.auto_reply, self._toggle_auto_reply,
+        )
+        self.party_button = self._build_toggle(
+            inner, "自动接受组队邀请",
+            "使用 Windows 中文 OCR 检测带“邀请/组队”的确认窗口，并点击“确定”。",
+            self.accept_party, self._toggle_accept_party,
+        )
+
+        tk.Label(
+            inner,
+            text="回复上限固定为 100 个字符，提示词要求通常只回几个字；"
+                 "每条新消息最多调用一次 API，并有冷却，以节省 token。"
+                 "API 费用由你的 DeepSeek 账号承担。",
+            bg=SURFACE_ALT, fg=MUTED, anchor="w", justify="left",
+            font=app.fonts["small"], wraplength=px(640),
+        ).pack(fill="x", pady=(px(8), 0))
+
+        self.error_label = tk.Label(
+            body, text=warning or "", bg=SURFACE, fg=RED, anchor="w",
+            justify="left", font=app.fonts["small"], wraplength=px(690),
+        )
+        self.error_label.pack(fill="x", pady=(px(8), 0))
+
+        button_row = tk.Frame(body, bg=SURFACE)
+        button_row.pack(fill="x", pady=(px(6), 0))
+        save = HoverButton(
+            button_row, "保存并应用", self._save, variant="primary",
+            font=app.fonts["button"], padx=16, pady=8,
+        )
+        save.pack(side="right")
+        cancel = HoverButton(
+            button_row, "取消", lambda: self._close(None), variant="secondary",
+            font=app.fonts["button"], padx=16, pady=8,
+        )
+        cancel.pack(side="right", padx=(0, px(8)))
+
+        self.bind("<Escape>", lambda _event: self._close(None))
+        self.bind("<Return>", lambda _event: self._save())
+        self.protocol("WM_DELETE_WINDOW", lambda: self._close(None))
+        self.update_idletasks()
+        self.minsize(px(760), 0)
+        self._center()
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+        self.after(20, self._style)
+        try:
+            self.wait_visibility()
+            self.grab_set()
+        except tk.TclError:
+            pass
+        self.after(60, self.key_entry.focus_set)
+
+    def _build_toggle(self, parent, label: str, hint: str, value: bool, command):
+        row = tk.Frame(parent, bg=SURFACE_ALT)
+        row.pack(fill="x", pady=px(7))
+        row.grid_columnconfigure(0, weight=1)
+        left = tk.Frame(row, bg=SURFACE_ALT)
+        left.grid(row=0, column=0, sticky="w")
+        tk.Label(left, text=label, bg=SURFACE_ALT, fg=TEXT,
+                 font=self.app.fonts["body_bold"]).pack(anchor="w")
+        tk.Label(left, text=hint, bg=SURFACE_ALT, fg=MUTED, justify="left",
+                 font=self.app.fonts["small"], wraplength=px(470)).pack(
+            anchor="w", pady=(px(1), 0))
+        button = HoverButton(
+            row, "已开启" if value else "已关闭", command, variant="secondary",
+            font=self.app.fonts["small_bold"], padx=12, pady=6,
+        )
+        button.grid(row=0, column=1, sticky="e", padx=(px(12), 0))
+        button.set_variant("primary" if value else "secondary")
+        return button
+
+    def _paint_toggle(self, button, value: bool) -> None:
+        button.set_variant("primary" if value else "secondary")
+        button.set_text("已开启" if value else "已关闭")
+
+    def _toggle_auto_reply(self) -> None:
+        self.auto_reply = not self.auto_reply
+        self._paint_toggle(self.reply_button, self.auto_reply)
+
+    def _toggle_accept_party(self) -> None:
+        self.accept_party = not self.accept_party
+        self._paint_toggle(self.party_button, self.accept_party)
+
+    def _toggle_key_visibility(self) -> None:
+        self._show_key = not self._show_key
+        self.key_entry.configure(show="" if self._show_key else "•")
+        self.show_key_button.set_text("隐藏" if self._show_key else "显示")
+
+    def _style(self) -> None:
+        if self.winfo_exists():
+            try:
+                data.darken_titlebar(
+                    _top_hwnd(self), caption=BG, text=TEXT, border=BORDER
+                )
+            except Exception:
+                pass
+
+    def _center(self) -> None:
+        self.update_idletasks()
+        width = self.winfo_reqwidth()
+        height = self.winfo_reqheight()
+        root = self.app.root
+        x = root.winfo_rootx() + max(0, (root.winfo_width() - width) // 2)
+        y = root.winfo_rooty() + max(0, (root.winfo_height() - height) // 2)
+        self.geometry(f"+{x}+{y}")
+
+    def _show_error(self, message: str) -> None:
+        self.error_label.configure(text=message)
+
+    def _save(self) -> None:
+        raw = {
+            "api_key": self.key_var.get(),
+            "auto_reply": bool(self.auto_reply),
+            "accept_party": bool(self.accept_party),
+        }
+        try:
+            values = chat_config.validate_chat_settings(raw)
+            if values["auto_reply"] and not values["api_key"]:
+                raise chat_config.ChatSettingsError(
+                    "启用自动回复需要填写 DeepSeek API 密钥；"
+                    "如果只想自动接受组队邀请，请关闭自动回复。"
+                )
+            chat_config.write_chat_settings(chat_config.CHAT_SETTINGS_FILE, values)
+        except chat_config.ChatSettingsError as exc:
+            self._show_error(str(exc))
+            return
+        except OSError as exc:
+            self._show_error(f"无法写入 {chat_config.CHAT_SETTINGS_FILE.name}：{exc}")
+            return
+        self.result = values
+        self._close(values)
+
+    def _close(self, result) -> None:
+        if not self.winfo_exists():
+            return
+        self.result = result
+        try:
+            self.grab_release()
+        except tk.TclError:
+            pass
+        self.destroy()
+
+
 class ControlRoom:
     def __init__(self, demo: bool = False, screenshot: str | None = None):
         self.demo = bool(demo)
@@ -812,6 +1055,11 @@ class ControlRoom:
             font=self.fonts["small_bold"], padx=12, pady=6,
         )
         self.tuning_button.pack(side="right", padx=(0, px(8)))
+        self.chat_button = HoverButton(
+            header, "聊天设置", self._on_chat_settings, variant="secondary",
+            font=self.fonts["small_bold"], padx=12, pady=6,
+        )
+        self.chat_button.pack(side="right", padx=(0, px(8)))
 
     def _build_hero(self, outer) -> None:
         hero = tk.Frame(outer, bg=SURFACE, highlightbackground=BORDER,
@@ -1585,6 +1833,7 @@ class ControlRoom:
         self.force_button.set_enabled(not busy and force_ready)
         self.return_button.set_enabled(not busy and bool(game))
         self.tuning_button.set_enabled(not busy)
+        self.chat_button.set_enabled(not busy)
         self.footer_env.set_enabled(not busy)
         self.footer_capture.set_enabled(not busy and not active)
         self.footer_logs.set_enabled(True)
@@ -1749,7 +1998,8 @@ class ControlRoom:
             try:
                 started = data.bridge_rpc(
                     "run", script="bot/run_bot.py",
-                    args=tuning.controller_args(), timeout=5.0,
+                    args=tuning.controller_args() + chat_config.controller_args(),
+                    timeout=5.0,
                 )
             except data.BridgeError as exc:
                 return {
@@ -1974,6 +2224,39 @@ class ControlRoom:
         else:
             message = "阈值与循环设置已保存。\n\n下次点击“启动挂机”时会使用这些值。"
         self._dialog("设置已保存", message, kicker="CONTROL ROOM / TUNING",
+                     accent=LIME)
+
+    def _on_chat_settings(self) -> None:
+        if self.demo:
+            self._demo_notice()
+            return
+        if self._busy:
+            return
+        warning = None
+        try:
+            values = chat_config.load_chat_settings(chat_config.CHAT_SETTINGS_FILE)
+        except FileNotFoundError:
+            values = chat_config.validate_chat_settings()
+        except (OSError, chat_config.ChatSettingsError) as exc:
+            values = chat_config.validate_chat_settings()
+            warning = f"现有聊天设置无法读取，已显示默认值：{exc}"
+            _write_log("load chat settings failed: " + str(exc))
+        dialog = ChatSettingsDialog(self, values, warning=warning)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+        if self._active_job is not None:
+            message = (
+                "聊天与组队设置已保存。\n\n"
+                "由本版面板启动且带聊天设置参数的任务会在返回游戏后读取；"
+                "更早启动的任务需要重启一次。API 密钥只保存在本机，未写入日志。"
+            )
+        else:
+            message = (
+                "聊天与组队设置已保存。\n\n"
+                "下次点击“启动挂机”时生效；请确认已经填写可用的 DeepSeek API 密钥。"
+            )
+        self._dialog("设置已保存", message, kicker="CONTROL ROOM / CHAT",
                      accent=LIME)
 
     def _on_start(self) -> None:

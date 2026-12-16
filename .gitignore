@@ -19,6 +19,8 @@ bot/FORCE_DRY
 bot/FORCE_BLUE_DRY
 bot/tuning.json
 bot/tuning.json.tmp
+bot/chat_settings.json
+bot/chat_settings.json.tmp
 
 # User-specific calibration assets.
 bot/nameplate.png

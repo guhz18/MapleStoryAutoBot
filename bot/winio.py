@@ -92,6 +92,9 @@ _EXTENDED = {
     VK["insert"], VK["delete"], VK["home"], VK["end"], VK["pgup"], VK["pgdn"],
 }
 
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+
 
 class KEYBDINPUT(ctypes.Structure):
     _fields_ = [
@@ -288,6 +291,27 @@ class GameIO:
     def tap_many(self, keys: Iterable[str], gap: float = 0.04) -> None:
         for k in keys:
             self.tap(k, 0.05, gap)
+
+    def _unicode_key_event(self, code_unit: int, up: bool = False) -> None:
+        flags = KEYEVENTF_UNICODE | (KEYEVENTF_KEYUP if up else 0)
+        inp = INPUT()
+        inp.type = 1
+        inp.ki = KEYBDINPUT(0, int(code_unit), flags, 0, None)
+        sent = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        if sent != 1:
+            raise OSError(
+                f"SendInput failed ({ctypes.get_last_error()}) for unicode text"
+            )
+
+    def type_text(self, text: str, char_delay: float = 0.008) -> None:
+        """Type Unicode text through SendInput without relying on the IME/clipboard."""
+        raw = text.encode("utf-16-le")
+        for index in range(0, len(raw), 2):
+            code_unit = raw[index] | (raw[index + 1] << 8)
+            self._unicode_key_event(code_unit, False)
+            self._unicode_key_event(code_unit, True)
+            if char_delay:
+                time.sleep(char_delay)
 
     def ensure_stop_keys(self) -> bool:
         """F9 is our manual safety stop. Return True if it is held."""

@@ -30,5 +30,8 @@ def test_control_room_files_exist():
         "assets/app.ico",
         "docs/assets/dashboard-preview.png",
         "bot/tuning.py",
+        "bot/chat_config.py",
+        "bot/chat_assistant.py",
+        "docs/CHAT_ASSISTANT.md",
     ):
         assert (root / relative).is_file(), relative
