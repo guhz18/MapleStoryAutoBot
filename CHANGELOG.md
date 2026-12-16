@@ -87,5 +87,6 @@ nameplate template; optional EasyMaple checkout is not included.
 - Chat/party automation is opt-in via `--chat-settings` and depends on OCR
   language support plus the user's DeepSeek account. It only reads the normal
   bottom chat bar (not overhead bubbles, whispers, or party chat formats) and
-  the party OCR path was not live-tested against a real invitation popup.
+  does not switch chat channels; the party OCR path was not live-tested
+  against a real invitation popup.
 - A repository-wide license has not been selected yet.
