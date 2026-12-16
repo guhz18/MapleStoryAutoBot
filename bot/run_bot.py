@@ -28,7 +28,7 @@ except Exception:
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from bot.policy import Action, ActionModel
+from bot.policy import Action, ActionModel, FULL_REST_HP, FULL_REST_MP
 from bot import tuning
 from bot.chat_assistant import ChatAssistant
 from bot.capture_store import prune_captures
@@ -187,7 +187,6 @@ class LiveBot:
         self.model.mp_skill_c_min_dry = args.skill_c_min_mp_dry
         self.model.group_min_targets = args.group_min
         self.defense_buff_interval = float(args.defense_buff_interval)
-        self.hp_probe_interval = float(args.hp_probe_interval)
         self.loot_sweep_interval = float(args.loot_sweep_interval)
         self.loot_sweep_coverage = int(getattr(args, "loot_sweep_coverage", 80))
         self.capture_interval = float(getattr(args, "capture_interval", 0.0))
@@ -246,7 +245,6 @@ class LiveBot:
         self.dry_rest_mode = False
         self.dry_rest_since = 0.0
         self.dry_rest_cooldown_until = 0.0
-        self.next_hp_probe_at = 0.0
         self.next_defense_buff_at = 0.0
         self.next_loot_sweep_at = 0.0
         self.breaks = 0
@@ -299,15 +297,16 @@ class LiveBot:
     def blue_potions_are_dry(self) -> bool:
         return bool(self.blue_exhausted or self.args.blue_dry or FORCE_BLUE_DRY_FILE.exists())
 
-    def hp_probe_due(self, obs: Observation, now: float) -> bool:
-        """True when the bot should test for manually refilled HP potions."""
-        if not (self.dry_rest_mode and self.sitting and self.potions_exhausted):
-            return False
-        if self.args.dry or FORCE_DRY_FILE.exists():
-            return False
-        if now < self.next_hp_probe_at:
-            return False
-        return obs.hp < self.model.hp_resume_threshold
+    def dry_rest_complete(self, obs: Observation) -> bool:
+        return obs.hp >= FULL_REST_HP and obs.mp >= FULL_REST_MP
+
+    def finish_bottom_rest(self) -> None:
+        self.dry_rest_mode = False
+        if self.potions_exhausted:
+            self.potions_exhausted = False
+            self.potion_failures = 0
+            self.log("full rest complete; HP potion attempts re-enabled")
+        self.log("bottom-floor rest complete; HP and MP full; returning to the hunting floor")
 
     def defense_buff_due(self, now: float, player_visible: bool = True) -> bool:
         """True when the defense-buff hotkey should be refreshed."""
@@ -335,12 +334,10 @@ class LiveBot:
         self.model.hp_potion_threshold = int(values["hp_potion"])
         self.model.mp_potion_threshold = int(values["mp_potion"])
         self.defense_buff_interval = float(values["defense_buff_interval"])
-        self.hp_probe_interval = float(values["hp_probe_interval"])
         self.loot_sweep_interval = float(values["loot_sweep_interval"])
         self.args.hp_potion = int(values["hp_potion"])
         self.args.mp_potion = int(values["mp_potion"])
         self.args.defense_buff_interval = self.defense_buff_interval
-        self.args.hp_probe_interval = self.hp_probe_interval
         self.args.loot_sweep_interval = self.loot_sweep_interval
         self.args.floor_dwell = float(values["floor_dwell"])
         self.args.empty_switch = float(values["empty_switch"])
@@ -355,9 +352,6 @@ class LiveBot:
         if self.next_defense_buff_at:
             self.next_defense_buff_at = min(
                 self.next_defense_buff_at, now + self.defense_buff_interval)
-        if self.next_hp_probe_at:
-            self.next_hp_probe_at = min(
-                self.next_hp_probe_at, now + self.hp_probe_interval)
         if self.next_loot_sweep_at:
             self.next_loot_sweep_at = min(
                 self.next_loot_sweep_at, now + self.loot_sweep_interval)
@@ -1380,12 +1374,6 @@ class LiveBot:
             finally:
                 self.io.key_up("left")
             return None
-        if kind == "probe_hp":
-            if self.sitting:
-                self.stand_up()
-                time.sleep(0.45)
-            self.execute(Action("drink_hp", reason="HP potion probe"), obs, now)
-            return None
         if kind == "buff_defense":
             self.io.tap(DEFENSE_BUFF_KEY, self.jitter(0.08, 0.15, lo=0.05), 0.08)
             self.next_defense_buff_at = time.time() + self.defense_buff_interval
@@ -1448,19 +1436,17 @@ class LiveBot:
                 self.log(f"HP potion ok: {before}% -> {new.hp}% (used {self.potions_used})")
                 if self.potions_exhausted:
                     self.potions_exhausted = False
-                    self.next_hp_probe_at = 0.0
-                    self.log("HP potion probe succeeded; potions are available again")
+                    self.log("HP potions are available again")
             else:
                 self.last_hp = new.hp
                 if self.potions_exhausted:
-                    self.log(f"HP potion probe: still empty ({before}% -> {new.hp}%)")
+                    self.log(f"HP potion still empty ({before}% -> {new.hp}%)")
                 else:
                     self.potion_failures += 1
                     self.log(f"HP potion not confirmed ({self.potion_failures}/3): "
                              f"{before}% -> {new.hp}%")
                     if self.potion_failures >= 3:
                         self.potions_exhausted = True
-                        self.next_hp_probe_at = time.time() + self.hp_probe_interval
                         self.log("HP potions look exhausted; switching to bottom-floor rest")
             time.sleep(self.jitter(0.18, 0.20, lo=0.10))
             return new
@@ -1696,9 +1682,8 @@ class LiveBot:
             region = classify_region(obs.dot)
             dry = self.potions_are_dry()
             if self.dry_rest_mode:
-                if obs.hp >= self.model.hp_resume_threshold and not self.sitting:
-                    self.dry_rest_mode = False
-                    self.log("bottom-floor rest complete; returning to the hunting floor")
+                if self.dry_rest_complete(obs) and not self.sitting:
+                    self.finish_bottom_rest()
                 elif (region not in SAFE_REST_REGIONS and
                       region not in ("top", "aframe") and
                       now - self.dry_rest_since > DRY_REST_DESCENT_TIMEOUT):
@@ -1857,10 +1842,6 @@ class LiveBot:
                     else:
                         action = Action("wait", reason="potions dry; aligning with the bottom floor",
                                         score=500.0)
-                elif self.hp_probe_due(obs, now):
-                    action = Action("probe_hp", reason="testing for refilled HP potions",
-                                    score=1900.0)
-                    self.next_hp_probe_at = now + self.hp_probe_interval
             elif self.defense_buff_due(now, obs.player is not None):
                 action = Action("buff_defense", reason="refresh defense buff",
                                 score=1500.0)
@@ -1962,7 +1943,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--hp-potion", type=int,
                     default=int(tuning.DEFAULT_TUNING["hp_potion"]))
     ap.add_argument("--hp-rest", type=int, default=65)
-    ap.add_argument("--hp-resume", type=int, default=90)
+    ap.add_argument("--hp-resume", type=int, default=90,
+                    help="HP level at which ordinary sitting ends; bottom-floor dry rest "
+                         "always waits for full HP and MP")
     ap.add_argument("--attack-range", type=float, default=155.0)
     ap.add_argument("--desired-range", type=float, default=110.0)
     ap.add_argument("--safe-rest-gap", type=float, default=280.0)
@@ -1997,9 +1980,6 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--capture-limit-mb", type=int,
                     default=int(tuning.DEFAULT_TUNING["capture_limit_mb"]),
                     help="maximum total size of bot/captures images before oldest are pruned")
-    ap.add_argument("--hp-probe-interval", type=float,
-                    default=float(tuning.DEFAULT_TUNING["hp_probe_interval"]),
-                    help="seconds between dry-potion probe attempts")
     ap.add_argument("--skill-cooldown", type=float, default=1.5,
                     help="minimum seconds between X/C skill casts")
     ap.add_argument("--skill-min-hold", type=float, default=0.7,

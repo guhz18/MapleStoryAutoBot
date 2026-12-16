@@ -89,8 +89,6 @@ TUNING_FIELDS = (
     TuningField("loot_sweep_coverage", "整层扫描比例",
                 "按平台宽度居中扫描，左右各留等比例安全边距；默认 80%，即两端各留 10%",
                 "int", 80, 50, 100, "%", 5, SECTION_LOOPS),
-    TuningField("hp_probe_interval", "红药探测周期", "底层坐下时试按红药的间隔",
-                "float", 10.0, 2.0, 300.0, "秒", 1, SECTION_LOOPS),
     TuningField("floor_dwell", "换层停留", "在同一层挂机的最短停留",
                 "float", 45.0, 5.0, 3600.0, "秒", 5, SECTION_LOOPS),
     TuningField("empty_switch", "空层切换", "同层无目标多久后提前换层；0 表示关闭",

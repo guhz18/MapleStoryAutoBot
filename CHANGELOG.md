@@ -11,8 +11,10 @@ nameplate template; optional EasyMaple checkout is not included.
   minimap, nameplate, coloured monster detection, decision policy, combat,
   potions, sitting and recovery.
 - Dry-potion survival now drops through platforms with Down+Alt to the
-  monster-free bottom floor, sits there until HP recovers, and periodically
-  tests the HP-potion key to detect manual refills without inventory OCR.
+  monster-free bottom floor and stays seated until both HP and MP reach 100%.
+  It no longer interrupts the rest with periodic potion probes or a fixed
+  retry timer; potion attempts are re-enabled after the full rest. The old
+  HP-probe interval setting and CLI flag were removed.
 - Second-to-third floor switching now uses the Down+Alt drop at the current
   position instead of walking to the left edge of the second floor.
 - Added a timed defense-buff refresh: while hunting, presses hotkey `1` every
@@ -51,8 +53,8 @@ nameplate template; optional EasyMaple checkout is not included.
   256 MB, newest image retained).
 - Shared live-tuning module (`bot/tuning.py`) and a control-panel “阈值设置”
   dialog: HP/MP potion thresholds now default to 50% / 0%; defense-buff,
-  periodic-pickup, dry-potion probe, floor dwell, empty-floor switch and
-  pickup intervals are editable. Values are saved atomically to the ignored
+  periodic-pickup, floor dwell, empty-floor switch and pickup intervals are
+  editable. Values are saved atomically to the ignored
   `bot/tuning.json` and reloaded by controllers started with `--settings`.
 - Optional nearby-chat assistant: a new “聊天设置” dialog stores a DeepSeek API
   key locally (ignored `bot/chat_settings.json`), reads the game's normal

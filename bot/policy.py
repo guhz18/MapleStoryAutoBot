@@ -11,6 +11,10 @@ from dataclasses import dataclass, field
 from bot.tuning import DEFAULT_TUNING
 
 
+FULL_REST_HP = 100
+FULL_REST_MP = 100
+
+
 @dataclass
 class Action:
     kind: str
@@ -117,15 +121,21 @@ class ActionModel:
             meta[kind] = (direction, target, duration)
 
         if dry_rest:
-            # On the safe bottom floor there are no same-floor monsters, so a
-            # nearby-octopus interrupt would only make the bot stand up and
-            # sit down forever. Rest until the resume threshold instead.
+            # On the safe bottom floor there are no same-floor monsters. Stay
+            # seated until both gauges are full; do not break the rest with a
+            # no-regeneration timer or a potion probe.
             if sitting:
-                if obs.hp >= self.hp_resume_threshold:
-                    return Action("stand", reason="HP recovered at safe rest floor", score=900)
-                if now - sit_since > 12.0 and obs.hp <= sit_start_hp:
-                    return Action("stand", reason="retry sitting on safe rest floor", score=500)
-                return Action("wait", reason="resting at bottom floor (potions dry)", score=400)
+                if obs.hp >= FULL_REST_HP and mp >= FULL_REST_MP:
+                    return Action(
+                        "stand",
+                        reason="HP and MP fully recovered at safe rest floor",
+                        score=900,
+                    )
+                return Action(
+                    "wait",
+                    reason="resting at bottom floor until full HP and MP",
+                    score=400,
+                )
             return Action("sit", reason="potions dry; resting at bottom floor", score=1600)
 
         if sitting:

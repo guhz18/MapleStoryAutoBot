@@ -400,7 +400,6 @@ _STATE_LABELS = {
     "evade": "规避危险",
     "drop_down": "下跳",
     "leave_pipe": "离开管道",
-    "probe_hp": "试喝红药",
     "buff_defense": "补防御",
     "loot_sweep": "定时拾取",
     "accept_party": "接受组队",

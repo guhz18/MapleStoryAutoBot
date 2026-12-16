@@ -11,7 +11,6 @@ def test_duration_formatting():
 def test_state_and_floor_labels():
     assert panel_data.state_label("attack") == "战斗中"
     assert panel_data.state_label("unknown") == "unknown"
-    assert panel_data.state_label("probe_hp") == "试喝红药"
     assert panel_data.state_label("drop_down") == "下跳"
     assert panel_data.state_label("buff_defense") == "补防御"
     assert panel_data.state_label("loot_sweep") == "定时拾取"

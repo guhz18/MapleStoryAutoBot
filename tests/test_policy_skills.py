@@ -125,10 +125,20 @@ def test_dry_rest_mode_ignores_nearby_monsters():
     assert a.kind == "wait", a
 
 
-def test_dry_rest_stands_when_hp_resume_reached():
+def test_dry_rest_requires_full_hp_and_mp():
     m = ActionModel()
-    a = decide(m, Obs(hp=90), hp_dry=True, sitting=True, dry_rest=True)
-    assert a.kind == "stand", a
+    wait = decide(m, Obs(hp=90, mp=100), hp_dry=True, sitting=True, dry_rest=True)
+    assert wait.kind == "wait", wait
+    wait = decide(m, Obs(hp=100, mp=90), hp_dry=True, sitting=True, dry_rest=True)
+    assert wait.kind == "wait", wait
+    full = decide(m, Obs(hp=100, mp=100), hp_dry=True, sitting=True, dry_rest=True)
+    assert full.kind == "stand", full
+    still_resting = m.decide(
+        Obs(hp=80, mp=40), [], (68.0, 128.0), sitting=True, facing=1, dry=True,
+        last_hp=80, sit_since=0.0, sit_start_hp=80, now=1000.0, mp=40,
+        dry_rest=True,
+    )
+    assert still_resting.kind == "wait", still_resting
 
 
 def test_dry_critical_attack_has_policy_metadata():
