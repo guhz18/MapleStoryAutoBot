@@ -21,6 +21,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 ```
 
 或使用 `setup.ps1 -WithLieSolver`。EasyMaple 源码/权重**不会自动下载**，原因见 [LIE_DETECTOR.md](LIE_DETECTOR.md)。
+同一 PyTorch 安装也用于可选的 RL 战斗/训练；也可直接安装 `requirements-rl.txt`。RL 默认关闭，不安装不影响旧版挂机。
 
 ## 2. 准备游戏环境
 
@@ -31,11 +32,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 - 地图为 `金银岛 / 堕落主义`，角色为已验证的 32 级战士和对应技能。其他地图、职业、分辨率或 UI 版本未支持。
 - 游戏界面语言为当前中文版本；不匹配时模板识别会失败。通用测谎模板已附带，但仍需先在自己的客户端上确认匹配。
 - 进入地图后，角色要有名字牌，小地图可见，角色周围没有遮挡 UI 的大窗口或弹窗。不要最小化游戏。
-- 游戏内键位必须与下表一致（本项目不会重新绑定按键）：
+- 控制器可在面板“键位设置”中配置它要按的逻辑键位，但**不会修改游戏客户端内部的键位绑定**；游戏内设置必须与下表/你在“键位设置”中的选择一致。以下是默认值：
 
 | 动作 | 键位 |
 |---|---|
-| 向左/右移动 | ← / → |
+| 向左/右/上/下移动 | ← / → / ↑ / ↓ |
 | 跳跃 | Alt |
 | 普通攻击 | Ctrl |
 | 强力攻击 X | X |
@@ -43,11 +44,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 | 拾取 | Z |
 | 红药 | Delete |
 | 蓝药 | Insert |
-| 防御 buff | 数字键 1（控制器默认每 4 分钟自动按一次，可在面板调整） |
+| Buff | 默认“防御”buff 在数字键 1，每 4 分钟；可在“键位设置”中配置多个 Buff、各键位和各周期 |
 | 坐下/站起 | `=` |
 | 手动停止自动挂机 | F9 |
 
-注：F9 是控制器自身的停止键，通过全局按键状态读取。X/C 以游戏内允许的攻速连发，依赖“按住”行为；键位或技能消耗与验证版不同会导致策略失误。红药默认在 HP ≤ 50% 时喝，蓝药默认在 MP ≤ 0% 时喝；两个阈值以及各循环周期可在面板顶部的“阈值设置”中修改。聊天自动回复与自动接受组队邀请在顶部“聊天设置”中配置，详见 [CHAT_ASSISTANT.md](CHAT_ASSISTANT.md)。
+注：F9 是控制器自身的停止键，通过全局按键状态读取。X/C 以游戏内允许的攻速连发，依赖“按住”行为；键位或技能消耗与验证版不同会导致策略失误。红药默认在 HP ≤ 50% 时喝，蓝药默认在 MP ≤ 0% 时喝；两个阈值与各循环周期在“阈值设置”中修改，Buff 的键位/周期在“键位设置”中修改。聊天自动回复与自动接受组队邀请在“聊天设置”中配置，详见 [CHAT_ASSISTANT.md](CHAT_ASSISTANT.md)。
 
 ## 3. 创建角色名牌模板
 
@@ -98,6 +99,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 - **任务队列**：最近任务的运行/退出状态，点击任务切换日志；
 - **运行日志**：最近 80 行、带时间戳与颜色分级；页脚可打开完整日志文件夹；
 - **阈值设置**：顶部入口打开红/蓝药阈值、循环周期、整层扫描比例（默认 80%，左右各留 10% 安全边距）、周期截图间隔和截图空间上限编辑窗口；保存到本地 `bot\tuning.json`。新版面板启动任务时自动传 `--settings`，控制器会读取修改并应用；旧任务需重启一次。该文件已在 `.gitignore` 中排除，不进入发布包；
+- **键位设置**：顶部入口配置方向、跳跃、普通/强力/群体攻击、红/蓝药、拾取、坐下和多个 Buff（名称/键位/独立周期）；保存到本地 `bot\keybinds.json`（已忽略）。面板启动任务时自动传 `--keybinds`，运行中的新版任务会先释放旧键位再实时切换；旧任务需重启一次。若游戏内键位与这里不一致，按键不会产生预期效果；
 - **聊天设置**：顶部入口填写 DeepSeek API Key 并开关自动回复/自动接受组队邀请；保存到本地 `bot\chat_settings.json`（明文 Key，已排除出 Git/发布包）。面板启动任务时自动传 `--chat-settings`；未填写 Key 时自动回复不会发起 API 请求。需要联网和有效 API 额度，完成设置步骤见 [CHAT_ASSISTANT.md](CHAT_ASSISTANT.md)；
 - **环境自检 / 截取名牌**入口；启动失败或缺失名牌时给出可操作提示；
 - **停止挂机**：写入 `bot\STOP` 让任务安全退出；若超过 8 秒仍未退出会启用“强制结束”；
@@ -174,6 +176,7 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 - `bot\logs\`：管理员桥任务日志；
 - `bot\logs\chat_history.log`：每次实际调用 DeepSeek 的聊天文本记录（时间、玩家名、收到的消息、回复/错误状态）；`bot\logs\party_accepts.log`：自动接受组队的文本记录（时间、累计次数、点击坐标）。两个文件追加写入、不自动轮转，也不受截图上限影响；
 - `bot\captures\`：事件截图（启动、升级、换层失败、恢复/下降失败、测谎证据等）和可选的周期截图。周期间隔默认 0（仅事件）；`bot\captures` 内图片总大小超过上限（默认 256 MB）后，会从最早的图片开始自动删除，至少保留最新一张。
+- 可选 RL 训练数据/模型（`--rl-expert-dir`、`--rl-record-dir`、`--rl-policy`）默认保存到你指定的目录；仓库内的 `bot\rl_data` / `bot\rl_models` 和 `bot\keybinds.json` 已被忽略。大规模数据建议放在仓库外的大容量盘（本机使用 `E:\MapleStoryAutoBot-RL`，目录见该目录 README）。`summary_*.json` 含本轮击杀、HP 损失和安全打断信息。
 
 控制面板自己的异常栈写入 `bot\logs\dashboard.log`。它不会记录管理员桥 token；聊天设置日志不记录 API Key。
 
@@ -187,6 +190,8 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 ```
 
 测谎求解相关测试和原始触发证据不随公开仓库分发；验证记录见 [LIE_DETECTOR.md](LIE_DETECTOR.md)。
+
+RL 的可选模型/PPO 测试需要 PyTorch；未安装 torch 时测试模块会自动跳过。RL 动作、键位、奖励、安全层行为和训练命令见 [RL_COMBAT.md](RL_COMBAT.md)。
 
 ## 8. 常见问题
 
@@ -203,7 +208,8 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 | 面板 LIE SOLVER 显示“未安装 · 可选” | 没有安装 EasyMaple/PyTorch；自动测谎不可用，按第 6 节安装或在面板中查看环境自检。 |
 | 找不到角色/一直不攻击 | 名牌模板要只含名字文字，并与当前 2049×1152 抓屏同尺度；见第 3 节。 |
 | 人工补红药后机器人仍标记“红药耗尽” | 新版本在底层会完整休息到 HP/MP 100% 后才重新允许尝试红药；中途补药不会提前结束休息，返回战斗后才会使用。旧任务需重启才会采用新逻辑。 |
-| 防御 buff 没有续上 | 确认数字键 `1` 绑定的是该 buff 且已学会/还有可用次数；控制器默认每 240 秒只按一次（可在“阈值设置”调整），不检测 buff 图标，也可能会因冷却或 MP 不足而失败；旧任务需重启以读取新周期。 |
+| Buff 没有续上 | 在“键位设置”确认该 Buff 的键位、周期和游戏内绑定一致，确认已学会/还有可用次数；调度器不读取图标或冷却，可能因冷却/MP 不足失败。多个 Buff 各自独立周期；旧任务需重启以读取新配置。 |
+| 改了键位但机器人没按 | 确认保存了 `bot\keybinds.json`、启动参数带 `--keybinds` 或任务由本版面板启动；看日志是否有 `keybindings applied`。控制器不会修改游戏内绑定，需同步游戏客户端键位；旧任务需重启。 |
 | 蓝药没有按预期喝 | 默认蓝药阈值是 0%，只有 MP 读数到 0% 才会按 Insert；如需更早喝，在“阈值设置”里把蓝药阈值调高。该设置对旧任务需重启生效。 |
 | 测谎准备弹窗出现但程序仍继续 | 先查 `bot\logs\job_*.log` 是否报模板或焦点错误。未装 EasyMaple 时不会解谜，会安全停机。 |
 | 自动回复没有反应 | 先在“聊天设置”确认填了 API Key 且“自动回复附近聊天”开启；查看 `bot\logs\job_*.log` 是否有 `chat settings applied`、`no API key` 或 OCR/API 错误。聊天栏必须是本客户端灰底粉字的普通聊天；旧任务需要重启。 |

@@ -81,8 +81,6 @@ TUNING_FIELDS = (
                 "int", 50, 1, 100, "%", 1, SECTION_THRESHOLDS),
     TuningField("mp_potion", "蓝药阈值", "MP 不高于此值时喝蓝药；0 表示 MP 为 0 时触发",
                 "int", 0, 0, 100, "%", 1, SECTION_THRESHOLDS),
-    TuningField("defense_buff_interval", "防御 buff 周期", "按数字键 1 刷新防御 buff 的间隔",
-                "float", 240.0, 30.0, 3600.0, "秒", 10, SECTION_LOOPS),
     TuningField("loot_sweep_interval", "定时拾取周期",
                 "每隔该时间清扫当前平台；底层仍做原地补拾",
                 "float", 60.0, 10.0, 600.0, "秒", 5, SECTION_LOOPS),

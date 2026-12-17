@@ -408,6 +408,21 @@ _STATE_LABELS = {
     "starting": "启动中",
 }
 
+_RL_ACTION_LABELS = {
+    "noop": "待机",
+    "left": "左移",
+    "right": "右移",
+    "up": "上/爬",
+    "down": "下",
+    "jump": "跳",
+    "normal_attack_hold": "普攻持续",
+    "normal_attack_tap": "普攻单击",
+    "strong_attack_hold": "强攻持续",
+    "strong_attack_tap": "强攻单击",
+    "group_attack_hold": "群攻持续",
+    "group_attack_tap": "群攻单击",
+}
+
 _FLOOR_LABELS = {
     "third": "第三层",
     "second": "第二层",
@@ -424,6 +439,9 @@ _FLOOR_LABELS = {
 def state_label(kind) -> str:
     if not kind:
         return "—"
+    text = str(kind)
+    if text.startswith("rl:"):
+        return "RL·" + _RL_ACTION_LABELS.get(text[3:], text[3:])
     return _STATE_LABELS.get(str(kind), str(kind))
 
 

@@ -16,6 +16,8 @@ def test_state_and_floor_labels():
     assert panel_data.state_label("loot_sweep") == "定时拾取"
     assert panel_data.state_label("accept_party") == "接受组队"
     assert panel_data.state_label("chat_reply") == "自动回复"
+    assert panel_data.state_label("rl:normal_attack_hold") == "RL·普攻持续"
+    assert panel_data.state_label("rl:group_attack_tap") == "RL·群攻单击"
     assert panel_data.floor_label("third") == "第三层"
     assert panel_data.floor_label("ground_right") == "右侧地面"
     assert panel_data.floor_label("ground_middle") == "中央地面"

@@ -80,7 +80,9 @@ VK = {
     "insert": 0x2D, "delete": 0x2E, "home": 0x24, "end": 0x23,
     "pgup": 0x21, "pgdn": 0x22, "x": 0x58,
     "=": 0xBB, "-": 0xBD,
-    "f9": 0x78,
+    "f1": 0x70, "f2": 0x71, "f3": 0x72, "f4": 0x73,
+    "f5": 0x74, "f6": 0x75, "f7": 0x76, "f8": 0x77,
+    "f9": 0x78, "f10": 0x79, "f11": 0x7A, "f12": 0x7B,
 }
 for _c in "abcdefghijklmnopqrstuvwyz":
     VK[_c] = ord(_c.upper())
@@ -161,6 +163,37 @@ class GameIO:
         user32.ClientToScreen(self.hwnd, ctypes.byref(pt))
         self.client = (int(pt.x), int(pt.y), int(r.right), int(r.bottom))
         return self.client
+
+    def ensure_window_on_screen(self) -> bool:
+        """Recenter the game window if it is (partly) off the work area.
+
+        Returns True when the window was moved.  Used by the opt-in RL
+        training modes so a previously dragged-off-screen client can be
+        captured again; normal legacy runs do not call this automatically.
+        """
+        work = wintypes.RECT()
+        if not user32.SystemParametersInfoW(48, 0, ctypes.byref(work), 0):
+            return False
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(self.hwnd, ctypes.byref(rect)):
+            return False
+        if (rect.left >= work.left and rect.top >= work.top and
+                rect.right <= work.right and rect.bottom <= work.bottom):
+            self.update_rect()
+            return False
+        width = max(1, rect.right - rect.left)
+        height = max(1, rect.bottom - rect.top)
+        x = work.left + max(0, (work.right - work.left - width) // 2)
+        y = work.top + max(0, (work.bottom - work.top - height) // 2)
+        if user32.IsIconic(self.hwnd):
+            user32.ShowWindow(self.hwnd, 9)
+        SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x1, 0x4, 0x10, 0x40
+        moved = bool(user32.SetWindowPos(
+            self.hwnd, 0, x, y, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        ))
+        self.update_rect()
+        return moved
 
     def is_foreground(self) -> bool:
         fg = user32.GetForegroundWindow()

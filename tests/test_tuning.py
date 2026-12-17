@@ -12,7 +12,7 @@ def test_tuning_defaults_and_validation():
     values = tuning.default_values()
     assert values["hp_potion"] == 50
     assert values["mp_potion"] == 0
-    assert values["defense_buff_interval"] == 240.0
+    assert "defense_buff_interval" not in values
     assert values["loot_sweep_interval"] == 60.0
     assert values["loot_sweep_coverage"] == 80
     assert values["capture_interval"] == 0.0
@@ -22,7 +22,6 @@ def test_tuning_defaults_and_validation():
                                       "loot_sweep_interval": "90"})
     assert partial["hp_potion"] == 55
     assert partial["loot_sweep_interval"] == 90.0
-    assert partial["defense_buff_interval"] == 240.0
 
     with pytest.raises(tuning.TuningError):
         tuning.validate_tuning({"hp_potion": 101})
@@ -30,8 +29,6 @@ def test_tuning_defaults_and_validation():
         tuning.validate_tuning({"mp_potion": -1})
     with pytest.raises(tuning.TuningError):
         tuning.validate_tuning({"hp_potion": "abc"})
-    with pytest.raises(tuning.TuningError):
-        tuning.validate_tuning({"defense_buff_interval": 29})
     with pytest.raises(tuning.TuningError):
         tuning.validate_tuning({"capture_limit_mb": 16})
     with pytest.raises(tuning.TuningError):
@@ -50,7 +47,7 @@ def test_tuning_file_roundtrip(tmp_path):
     loaded = tuning.load_tuning_file(path)
     assert loaded["hp_potion"] == 44
     assert loaded["mp_potion"] == 0
-    assert loaded["defense_buff_interval"] == 240.0
+    assert "defense_buff_interval" not in loaded
     assert "hp_probe_interval" not in loaded
 
 
@@ -59,9 +56,7 @@ def test_apply_tuning_updates_model_and_args():
     bot.model = SimpleNamespace(hp_potion_threshold=0, mp_potion_threshold=0)
     bot.args = SimpleNamespace(floor_dwell=45.0, empty_switch=4.0,
                                pickup_interval=0.45)
-    bot.defense_buff_interval = 0.0
     bot.loot_sweep_interval = 0.0
-    bot.next_defense_buff_at = 0.0
     bot.next_loot_sweep_at = 0.0
     resampled = []
     bot.sample_floor_dwell = lambda: resampled.append("floor") or 50.0
@@ -70,7 +65,6 @@ def test_apply_tuning_updates_model_and_args():
     values = tuning.default_values()
     values.update({
         "hp_potion": 55, "mp_potion": 10,
-        "defense_buff_interval": 300.0,
         "loot_sweep_interval": 75.0, "floor_dwell": 60.0,
         "empty_switch": 6.0, "pickup_interval": 0.5,
         "loot_sweep_coverage": 85,
@@ -80,7 +74,6 @@ def test_apply_tuning_updates_model_and_args():
 
     assert bot.model.hp_potion_threshold == 55
     assert bot.model.mp_potion_threshold == 10
-    assert bot.defense_buff_interval == 300.0
     assert bot.loot_sweep_interval == 75.0
     assert bot.loot_sweep_coverage == 85
     assert bot.args.loot_sweep_coverage == 85

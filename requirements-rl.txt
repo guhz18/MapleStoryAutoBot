@@ -1,0 +1,7 @@
+-r requirements.txt
+
+# Optional RL combat dependencies.  Install CPU wheels on Windows, for example:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# The legacy controller does not import these packages unless an RL checkpoint
+# or RL recording option is enabled.
+torch>=2.0,<3

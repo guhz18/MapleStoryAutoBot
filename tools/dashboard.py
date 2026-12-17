@@ -30,10 +30,12 @@ if str(ROOT) not in sys.path:
 from tools import panel_data as data  # noqa: E402
 from bot.panel_state import PANEL_MUTEX_NAME  # noqa: E402
 from bot import tuning  # noqa: E402
+from bot import keybinds  # noqa: E402
 from bot import chat_config  # noqa: E402
 
 import tkinter as tk  # noqa: E402
 from tkinter import font as tkfont  # noqa: E402
+from tkinter import ttk  # noqa: E402
 
 APP_TITLE = "Maple Auto · Control Room"
 APP_ID = "guhz.MapleAuto.ControlRoom"
@@ -565,6 +567,13 @@ class TuningDialog(tk.Toplevel):
                     bg=SURFACE_ALT, fg=MUTED, anchor="w", justify="left",
                     font=app.fonts["small"], wraplength=px(210),
                 ).pack(fill="x", pady=(px(10), 0))
+            elif section_id == tuning.SECTION_LOOPS:
+                tk.Label(
+                    inner,
+                    text="Buff 的键位和各自周期已移至顶部“键位设置”管理。",
+                    bg=SURFACE_ALT, fg=MUTED, anchor="w", justify="left",
+                    font=app.fonts["small"], wraplength=px(240),
+                ).pack(fill="x", pady=(px(10), 0))
 
         self.error_label = tk.Label(
             body, text=warning or "", bg=SURFACE, fg=RED, anchor="w",
@@ -666,6 +675,356 @@ class TuningDialog(tk.Toplevel):
             return
         except OSError as exc:
             self._show_error(f"无法写入 {tuning.TUNING_FILE.name}：{exc}")
+            return
+        self.result = values
+        self._close(values)
+
+    def _close(self, result) -> None:
+        if not self.winfo_exists():
+            return
+        self.result = result
+        try:
+            self.grab_release()
+        except tk.TclError:
+            pass
+        self.destroy()
+
+
+class KeybindDialog(tk.Toplevel):
+    """Modal editor for combat/safety keys and per-buff repeat intervals."""
+
+    def __init__(self, app, values=None, warning: str | None = None):
+        super().__init__(app.root)
+        self.app = app
+        self.result = None
+        try:
+            self.values = keybinds.validate_keybinds(values or {})
+        except keybinds.KeybindError as exc:
+            self.values = keybinds.default_values()
+            warning = warning or str(exc)
+        self.withdraw()
+        self.title("Maple Auto")
+        self.configure(bg=BG)
+        self.resizable(False, False)
+        self.transient(app.root)
+        if ICON_PATH.is_file():
+            try:
+                self.iconbitmap(default=str(ICON_PATH))
+            except tk.TclError:
+                pass
+
+        self._style_combobox()
+        outer = tk.Frame(self, bg=SURFACE, highlightbackground=BORDER,
+                         highlightthickness=1)
+        outer.pack(fill="both", expand=True, padx=px(8), pady=px(8))
+        body = tk.Frame(outer, bg=SURFACE)
+        body.pack(fill="both", expand=True, padx=px(22), pady=px(18))
+
+        top = tk.Frame(body, bg=SURFACE)
+        top.pack(fill="x")
+        tk.Frame(top, bg=LIME, width=px(24), height=px(3)).pack(
+            side="left", padx=(0, px(8)))
+        tk.Label(top, text="CONTROL ROOM / KEYBINDS", bg=SURFACE, fg=DIM,
+                 font=app.fonts["kicker"]).pack(side="left")
+
+        tk.Label(body, text="键位与 Buff", bg=SURFACE, fg=TEXT, anchor="w",
+                 justify="left", font=app.fonts["dialog_title"]).pack(
+            fill="x", pady=(px(12), px(7)))
+        tk.Label(
+            body,
+            text="战斗策略只输出移动和普通/强力/群体攻击。喝药、坐下休息、拾取与 "
+                 "Buff 由安全层独立处理；每个 Buff 按自己的键位和周期按键。"
+                 "保存后，本版面板启动的任务会实时读取。",
+            bg=SURFACE, fg=MUTED, anchor="w", justify="left",
+            font=app.fonts["body"], wraplength=px(840),
+        ).pack(fill="x")
+        tk.Label(
+            body,
+            text="可用键位：方向键、ctrl/alt/shift、space、insert/delete、"
+                 "home/end/pgup/pgdn、f1-f8/f10-f12、a-z、0-9、=、-。",
+            bg=SURFACE, fg=DIM, anchor="w", justify="left",
+            font=app.fonts["small"], wraplength=px(840),
+        ).pack(fill="x", pady=(px(3), 0))
+
+        cards = tk.Frame(body, bg=SURFACE)
+        cards.pack(fill="both", expand=True, pady=(px(12), 0))
+        cards.grid_columnconfigure(0, weight=1, uniform="keybinds")
+        cards.grid_columnconfigure(1, weight=1, uniform="keybinds")
+        self.field_vars: dict[str, tk.StringVar] = {}
+        for column, (section_id, section_kicker, section_title) in enumerate(
+                keybinds.SECTIONS):
+            card = tk.Frame(cards, bg=SURFACE_ALT, highlightbackground=BORDER,
+                            highlightthickness=1)
+            card.grid(
+                row=0, column=column, sticky="nsew",
+                padx=(0, px(8)) if column == 0 else (px(8), 0),
+            )
+            inner = tk.Frame(card, bg=SURFACE_ALT)
+            inner.pack(fill="both", expand=True, padx=px(12), pady=px(10))
+            tk.Label(inner, text=section_kicker, bg=SURFACE_ALT, fg=DIM,
+                     font=app.fonts["micro"]).pack(anchor="w")
+            tk.Label(inner, text=section_title, bg=SURFACE_ALT, fg=TEXT,
+                     font=app.fonts["body_bold"]).pack(anchor="w", pady=(px(1), px(6)))
+            for field in keybinds.KEYBIND_FIELDS:
+                if field.section != section_id:
+                    continue
+                row = tk.Frame(inner, bg=SURFACE_ALT)
+                row.pack(fill="x", pady=px(2))
+                tk.Label(row, text=field.label, bg=SURFACE_ALT, fg=TEXT,
+                         font=app.fonts["small"]).pack(side="left")
+                var = tk.StringVar(master=self, value=self.values.key(field.key))
+                self.field_vars[field.key] = var
+                combo = ttk.Combobox(
+                    row, textvariable=var, values=keybinds.KEY_OPTIONS,
+                    state="readonly", width=9, style="Night.TCombobox",
+                    font=app.fonts["mono"],
+                )
+                combo.pack(side="right")
+            if section_id == keybinds.SECTION_SAFETY:
+                tk.Label(
+                    inner,
+                    text="红药耗尽且 HP 偏低时，安全层会离开战斗去底层休息；"
+                         "测谎弹窗期间同样暂停战斗。",
+                    bg=SURFACE_ALT, fg=MUTED, anchor="w", justify="left",
+                    font=app.fonts["small"], wraplength=px(380),
+                ).pack(fill="x", pady=(px(8), 0))
+
+        buff_card = tk.Frame(body, bg=SURFACE_ALT, highlightbackground=BORDER,
+                             highlightthickness=1)
+        buff_card.pack(fill="x", pady=(px(12), 0))
+        buff_inner = tk.Frame(buff_card, bg=SURFACE_ALT)
+        buff_inner.pack(fill="both", expand=True, padx=px(12), pady=px(10))
+        buff_head = tk.Frame(buff_inner, bg=SURFACE_ALT)
+        buff_head.pack(fill="x")
+        tk.Label(buff_head, text="BUFF SCHEDULE", bg=SURFACE_ALT, fg=DIM,
+                 font=app.fonts["micro"]).pack(side="left")
+        add_button = HoverButton(
+            buff_head, "添加 Buff", self._add_default_buff, variant="secondary",
+            font=app.fonts["small_bold"], padx=10, pady=4,
+        )
+        add_button.pack(side="right")
+        tk.Label(
+            buff_inner,
+            text="每个 Buff 独立计时；战斗模型不会选择这些键。",
+            bg=SURFACE_ALT, fg=MUTED, anchor="w", justify="left",
+            font=app.fonts["small"],
+        ).pack(fill="x", pady=(px(2), px(5)))
+        header = tk.Frame(buff_inner, bg=SURFACE_ALT)
+        header.pack(fill="x")
+        for text, width in (("名称", 18), ("键位", 10), ("周期（秒）", 12), ("", 8)):
+            tk.Label(header, text=text, bg=SURFACE_ALT, fg=DIM, width=width,
+                     anchor="w", font=app.fonts["small"]).pack(side="left")
+        self.buff_canvas = tk.Canvas(
+            buff_inner, bg=SURFACE_ALT, highlightthickness=0, height=px(112),
+        )
+        self.buff_canvas.pack(side="left", fill="both", expand=True)
+        scroll = tk.Scrollbar(
+            buff_inner, orient="vertical", command=self.buff_canvas.yview,
+            bg=SURFACE_ALT, troughcolor=INSET, highlightthickness=0,
+        )
+        scroll.pack(side="right", fill="y")
+        self.buff_canvas.configure(yscrollcommand=scroll.set)
+        self.buff_frame = tk.Frame(self.buff_canvas, bg=SURFACE_ALT)
+        self._buff_window = self.buff_canvas.create_window(
+            (0, 0), window=self.buff_frame, anchor="nw")
+        self.buff_frame.bind(
+            "<Configure>",
+            lambda _event: self.buff_canvas.configure(
+                scrollregion=self.buff_canvas.bbox("all")),
+        )
+        self.buff_canvas.bind(
+            "<Configure>",
+            lambda event: self.buff_canvas.itemconfigure(
+                self._buff_window, width=event.width),
+        )
+        self.buff_canvas.bind("<MouseWheel>", self._scroll_buffs)
+        self.buff_frame.bind("<MouseWheel>", self._scroll_buffs)
+        self.buff_rows: list[dict] = []
+
+        self.error_label = tk.Label(
+            body, text=warning or "", bg=SURFACE, fg=RED, anchor="w",
+            justify="left", font=app.fonts["small"], wraplength=px(840),
+        )
+        self.error_label.pack(fill="x", pady=(px(8), 0))
+
+        button_row = tk.Frame(body, bg=SURFACE)
+        button_row.pack(fill="x", pady=(px(6), 0))
+        save = HoverButton(
+            button_row, "保存并应用", self._save, variant="primary",
+            font=app.fonts["button"], padx=16, pady=8,
+        )
+        save.pack(side="right")
+        cancel = HoverButton(
+            button_row, "取消", lambda: self._close(None), variant="secondary",
+            font=app.fonts["button"], padx=16, pady=8,
+        )
+        cancel.pack(side="right", padx=(0, px(8)))
+        reset = HoverButton(
+            button_row, "恢复默认", self._reset_defaults, variant="secondary",
+            font=app.fonts["button"], padx=14, pady=8,
+        )
+        reset.pack(side="left")
+
+        self.bind("<Escape>", lambda _event: self._close(None))
+        self.bind("<Return>", lambda _event: self._save())
+        self.protocol("WM_DELETE_WINDOW", lambda: self._close(None))
+        for buff in self.values.buffs:
+            self._append_buff(buff.name, buff.key, str(buff.interval))
+        self.update_idletasks()
+        self.minsize(px(880), 0)
+        self._center()
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+        self.after(20, self._style)
+        try:
+            self.wait_visibility()
+            self.grab_set()
+        except tk.TclError:
+            pass
+
+    def _style_combobox(self) -> None:
+        style = ttk.Style(self)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure(
+            "Night.TCombobox", fieldbackground=INSET, background=SURFACE_ALT,
+            foreground=TEXT, arrowcolor=TEXT, bordercolor=BORDER,
+            lightcolor=BORDER, darkcolor=BORDER, selectbackground=INSET,
+            selectforeground=TEXT,
+        )
+        style.map(
+            "Night.TCombobox",
+            fieldbackground=[("readonly", INSET)],
+            foreground=[("readonly", TEXT)],
+            selectbackground=[("readonly", INSET)],
+            selectforeground=[("readonly", TEXT)],
+        )
+
+    def _style(self) -> None:
+        if self.winfo_exists():
+            try:
+                data.darken_titlebar(
+                    _top_hwnd(self), caption=BG, text=TEXT, border=BORDER
+                )
+            except Exception:
+                pass
+
+    def _center(self) -> None:
+        self.update_idletasks()
+        width = self.winfo_reqwidth()
+        height = self.winfo_reqheight()
+        root = self.app.root
+        x = root.winfo_rootx() + max(0, (root.winfo_width() - width) // 2)
+        y = root.winfo_rooty() + max(0, (root.winfo_height() - height) // 2)
+        self.geometry(f"+{x}+{y}")
+
+    def _scroll_buffs(self, event) -> None:
+        try:
+            self.buff_canvas.yview_scroll(
+                -1 if event.delta > 0 else 1, "units")
+        except Exception:
+            pass
+
+    def _append_buff(self, name: str, key: str, interval: str) -> None:
+        row = tk.Frame(self.buff_frame, bg=SURFACE_ALT)
+        row.pack(fill="x", pady=px(2))
+        name_var = tk.StringVar(master=self, value=name)
+        key_var = tk.StringVar(master=self, value=key)
+        interval_var = tk.StringVar(master=self, value=interval)
+        name_entry = tk.Entry(
+            row, textvariable=name_var, width=16, bg=INSET, fg=TEXT,
+            insertbackground=TEXT, relief="flat", bd=0, highlightthickness=1,
+            highlightbackground=BORDER, highlightcolor=LIME,
+            font=self.app.fonts["mono"],
+        )
+        name_entry.pack(side="left", padx=(0, px(8)), ipady=px(3))
+        combo = ttk.Combobox(
+            row, textvariable=key_var, values=keybinds.KEY_OPTIONS,
+            state="readonly", width=7, style="Night.TCombobox",
+            font=self.app.fonts["mono"],
+        )
+        combo.pack(side="left", padx=(0, px(8)))
+        interval_entry = tk.Entry(
+            row, textvariable=interval_var, width=8, bg=INSET, fg=TEXT,
+            insertbackground=TEXT, relief="flat", bd=0, highlightthickness=1,
+            highlightbackground=BORDER, highlightcolor=LIME,
+            font=self.app.fonts["mono"],
+        )
+        interval_entry.pack(side="left", padx=(0, px(8)), ipady=px(3))
+        remove = HoverButton(
+            row, "删除", lambda: self._remove_buff(row), variant="secondary",
+            font=self.app.fonts["small"], padx=8, pady=3,
+        )
+        remove.pack(side="left")
+        for child in (row, name_entry, combo, interval_entry):
+            child.bind("<MouseWheel>", self._scroll_buffs)
+        self.buff_rows.append({
+            "frame": row, "name": name_var, "key": key_var,
+            "interval": interval_var,
+        })
+
+    def _add_default_buff(self) -> None:
+        if len(self.buff_rows) >= keybinds.MAX_BUFFS:
+            self.error_label.configure(
+                text=f"最多只能配置 {keybinds.MAX_BUFFS} 个 Buff")
+            return
+        used = {var.get() for var in self.field_vars.values()}
+        used.update(row["key"].get() for row in self.buff_rows)
+        preferred = list("1234567890") + list("abcdefghijklmnopqrstuvwxyz")
+        choices = preferred + list(keybinds.KEY_OPTIONS)
+        key = next((item for item in choices if item not in used), "")
+        if not key:
+            self.error_label.configure(text="没有可用的空闲键位")
+            return
+        self._append_buff(f"Buff {len(self.buff_rows) + 1}", key, "240")
+        self.error_label.configure(text="")
+        self.buff_frame.update_idletasks()
+        self.buff_canvas.configure(scrollregion=self.buff_canvas.bbox("all"))
+        self.buff_canvas.yview_moveto(1.0)
+
+    def _remove_buff(self, frame) -> None:
+        for index, row in enumerate(self.buff_rows):
+            if row["frame"] is frame:
+                frame.destroy()
+                del self.buff_rows[index]
+                break
+        self.buff_frame.update_idletasks()
+        self.buff_canvas.configure(scrollregion=self.buff_canvas.bbox("all"))
+
+    def _reset_defaults(self) -> None:
+        defaults = keybinds.default_values()
+        for field in keybinds.KEYBIND_FIELDS:
+            self.field_vars[field.key].set(defaults.key(field.key))
+        for row in self.buff_rows:
+            row["frame"].destroy()
+        self.buff_rows = []
+        for buff in defaults.buffs:
+            self._append_buff(buff.name, buff.key, str(buff.interval))
+        self.error_label.configure(text="")
+        self.buff_frame.update_idletasks()
+        self.buff_canvas.configure(scrollregion=self.buff_canvas.bbox("all"))
+
+    def _save(self) -> None:
+        raw = {
+            "keys": {key: var.get() for key, var in self.field_vars.items()},
+            "buffs": [
+                {"name": row["name"].get(), "key": row["key"].get(),
+                 "interval": row["interval"].get()}
+                for row in self.buff_rows
+            ],
+        }
+        try:
+            values = keybinds.validate_keybinds(raw)
+            keybinds.write_keybinds_file(keybinds.KEYBINDS_FILE, values)
+        except keybinds.KeybindError as exc:
+            self.error_label.configure(text=str(exc))
+            return
+        except OSError as exc:
+            self.error_label.configure(
+                text=f"无法写入 {keybinds.KEYBINDS_FILE.name}：{exc}")
             return
         self.result = values
         self._close(values)
@@ -1060,6 +1419,11 @@ class ControlRoom:
             font=self.fonts["small_bold"], padx=12, pady=6,
         )
         self.chat_button.pack(side="right", padx=(0, px(8)))
+        self.keybind_button = HoverButton(
+            header, "键位设置", self._on_keybinds, variant="secondary",
+            font=self.fonts["small_bold"], padx=12, pady=6,
+        )
+        self.keybind_button.pack(side="right", padx=(0, px(8)))
 
     def _build_hero(self, outer) -> None:
         hero = tk.Frame(outer, bg=SURFACE, highlightbackground=BORDER,
@@ -1834,6 +2198,7 @@ class ControlRoom:
         self.return_button.set_enabled(not busy and bool(game))
         self.tuning_button.set_enabled(not busy)
         self.chat_button.set_enabled(not busy)
+        self.keybind_button.set_enabled(not busy)
         self.footer_env.set_enabled(not busy)
         self.footer_capture.set_enabled(not busy and not active)
         self.footer_logs.set_enabled(True)
@@ -1998,7 +2363,9 @@ class ControlRoom:
             try:
                 started = data.bridge_rpc(
                     "run", script="bot/run_bot.py",
-                    args=tuning.controller_args() + chat_config.controller_args(),
+                    args=(tuning.controller_args()
+                          + keybinds.controller_args()
+                          + chat_config.controller_args()),
                     timeout=5.0,
                 )
             except data.BridgeError as exc:
@@ -2224,6 +2591,36 @@ class ControlRoom:
         else:
             message = "阈值与循环设置已保存。\n\n下次点击“启动挂机”时会使用这些值。"
         self._dialog("设置已保存", message, kicker="CONTROL ROOM / TUNING",
+                     accent=LIME)
+
+    def _on_keybinds(self) -> None:
+        if self.demo:
+            self._demo_notice()
+            return
+        if self._busy:
+            return
+        warning = None
+        try:
+            values = keybinds.load_keybinds_file(keybinds.KEYBINDS_FILE)
+        except FileNotFoundError:
+            values = keybinds.default_values()
+        except (OSError, keybinds.KeybindError) as exc:
+            values = keybinds.default_values()
+            warning = f"现有键位文件无法读取，已显示默认值：{exc}"
+            _write_log("load keybinds failed: " + str(exc))
+        dialog = KeybindDialog(self, values, warning=warning)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+        if self._active_job is not None:
+            message = (
+                "键位与 Buff 设置已保存。\n\n"
+                "由本版面板启动、带实时设置参数的任务会立即读取并释放旧按键；"
+                "更早启动的任务需要停止后重新启动一次。"
+            )
+        else:
+            message = "键位与 Buff 设置已保存。\n\n下次点击“启动挂机”时会使用这些值。"
+        self._dialog("设置已保存", message, kicker="CONTROL ROOM / KEYBINDS",
                      accent=LIME)
 
     def _on_chat_settings(self) -> None:

@@ -1,0 +1,323 @@
+"""Optional low-level RL combat session integrated with the live controller."""
+from __future__ import annotations
+
+import json
+import math
+import time
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Callable
+
+import torch
+
+from bot.rl.actions import ACTION_NAMES, N_ACTIONS, KeyController
+from bot.rl.config import RlConfig
+from bot.rl.data import RolloutRecorder
+from bot.rl.model import aux_to_tensor, image_to_tensor, load_checkpoint
+from bot.rl.observation import make_rl_observation
+from bot.rl.rewards import RewardTracker, validate_mode
+
+
+@dataclass(frozen=True)
+class RlDecision:
+    action_id: int
+    name: str
+    logprob: float
+    value: float
+
+
+class RlCombatSession:
+    """Infer low-level keys, shape rewards, and optionally record PPO data.
+
+    The legacy controller remains responsible for safety actions, floor
+    traversal, potions and rest.  This session only replaces the local
+    combat/navigation decision and keeps its own held-key state.
+    """
+
+    def __init__(self, *, policy_path: str | Path, config: RlConfig, io: Any,
+                 mode: str | None = None, record_dir: str | Path | None = None,
+                 deterministic: bool = False, threads: int = 2,
+                 log: Callable[[str], None] = print):
+        torch.set_num_threads(max(1, int(threads)))
+        self.io = io
+        self.log_callback = log
+        self.policy_path = Path(policy_path)
+        self.model, self.payload = load_checkpoint(self.policy_path)
+        self.model.eval()
+        if self.model.n_actions != N_ACTIONS:
+            raise ValueError("checkpoint action count does not match this action map")
+        if self.model.aux_dim != 2 + N_ACTIONS:
+            raise ValueError("checkpoint auxiliary dimension does not match this state")
+        self.checkpoint_mode = self.payload.get("mode")
+        self.mode = validate_mode(mode or self.checkpoint_mode or "balanced")
+        self.deterministic = bool(deterministic)
+        if self.deterministic and record_dir:
+            raise ValueError("deterministic RL runs cannot be recorded for PPO")
+        # The input tensor size is fixed by the checkpoint.  Only the native
+        # crop size can change at runtime; it is interpolated to this size.
+        self.config = RlConfig(
+            crop_width=config.crop_width,
+            crop_height=config.crop_height,
+            input_width=self.model.input_width,
+            input_height=self.model.input_height,
+            player_y_offset=config.player_y_offset,
+            action_interval=config.action_interval,
+        )
+        self.recorder = None
+        self.record_dir = Path(record_dir) if record_dir else None
+        if self.record_dir is not None:
+            self.record_dir.mkdir(parents=True, exist_ok=True)
+            self.recorder = RolloutRecorder(
+                self.record_dir,
+                max_steps=512,
+                metadata={
+                    "source": "rl",
+                    "mode": self.mode,
+                    "checkpoint_mode": self.checkpoint_mode,
+                    "input_height": self.model.input_height,
+                    "input_width": self.model.input_width,
+                    "crop_width": self.config.crop_width,
+                    "crop_height": self.config.crop_height,
+                    "player_y_offset": self.config.player_y_offset,
+                    "action_names": list(ACTION_NAMES),
+                    "policy_path": str(self.policy_path),
+                    "deterministic": self.deterministic,
+                },
+            )
+        self.tracker = RewardTracker(self.mode)
+        self.key_controller = KeyController(io)
+        self.prev_action = 0
+        self.pending: dict[str, Any] | None = None
+        self.completed: dict[str, Any] | None = None
+        self.total_transitions = 0
+        self.episodes = 0
+        self._episode_transitions = 0
+        self.total_reward = 0.0
+        self.last_reward = 0.0
+        self.last_reward_parts: dict[str, float] = {}
+        self._last_logged = 0
+        self._closed = False
+        self.started_at = time.time()
+        self.log_callback(
+            "RL combat session loaded: mode=%s checkpoint=%s "
+            "crop=%dx%d input=%dx%d deterministic=%s"
+            % (self.mode, self.checkpoint_mode, self.config.crop_width,
+               self.config.crop_height, self.config.input_width,
+               self.config.input_height, self.deterministic)
+        )
+
+    @property
+    def has_pending(self) -> bool:
+        return self.pending is not None
+
+    def choose_action(self, frame: Any, obs: Any, *,
+                      targets_in_range: int = 0) -> RlDecision | None:
+        player = getattr(obs, "player", None)
+        if player is None:
+            return None
+        if self.pending is not None:
+            raise RuntimeError("RL choose_action called while another action is pending")
+        local = make_rl_observation(
+            frame,
+            hp=getattr(obs, "hp", 0),
+            mp=getattr(obs, "mp", 0),
+            exp=getattr(obs, "exp", 0.0),
+            player=player,
+            prev_action=self.prev_action,
+            n_actions=N_ACTIONS,
+            config=self.config,
+        )
+        image_tensor = image_to_tensor(local.image)
+        aux_tensor = aux_to_tensor(local.aux)
+        action_id, logprob, value = self.model.act(
+            image_tensor, aux_tensor, deterministic=self.deterministic)
+        name = ACTION_NAMES[action_id]
+        self.pending = {
+            "image": local.image,
+            "aux": local.aux,
+            "action": int(action_id),
+            "name": name,
+            "logprob": float(logprob),
+            "value": float(value),
+            "hp": int(getattr(obs, "hp", 0)),
+            "mp": int(getattr(obs, "mp", 0)),
+            "exp": float(getattr(obs, "exp", 0.0)),
+            "dot": getattr(obs, "dot", None),
+            "targets_in_range": int(targets_in_range),
+            "chosen_at": time.time(),
+        }
+        self.prev_action = int(action_id)
+        return RlDecision(action_id=int(action_id), name=name,
+                          logprob=float(logprob), value=float(value))
+
+    def begin_step(self, obs: Any, now: float) -> float | None:
+        """Close the pending RL transition with the current observation."""
+        if self.pending is None:
+            return None
+        pending = self.pending
+        self.pending = None
+        previous = SimpleNamespace(
+            hp=pending["hp"], mp=pending["mp"], exp=pending["exp"])
+        dt = max(0.0, float(now) - pending["chosen_at"])
+        moved = 0.0
+        previous_dot = pending.get("dot")
+        current_dot = getattr(obs, "dot", None)
+        if previous_dot is not None and current_dot is not None:
+            try:
+                moved = math.hypot(
+                    float(current_dot[0]) - float(previous_dot[0]),
+                    float(current_dot[1]) - float(previous_dot[1]))
+            except (TypeError, ValueError, IndexError):
+                moved = 0.0
+        reward = self.tracker.step(
+            previous, obs, dt,
+            action_name=pending["name"],
+            targets_in_range=pending["targets_in_range"],
+            moved_distance=moved,
+            now=float(now),
+        )
+        self.completed = {
+            "image": pending["image"],
+            "aux": pending["aux"],
+            "action": pending["action"],
+            "logprob": pending["logprob"],
+            "value": pending["value"],
+            "reward": float(reward),
+        }
+        self.total_reward += reward
+        self.last_reward = float(reward)
+        self.last_reward_parts = dict(self.tracker.last_breakdown)
+        return reward
+
+    def _append(self, done: bool) -> None:
+        if self.completed is None:
+            return
+        item = self.completed
+        self.completed = None
+        if self.recorder is not None:
+            self.recorder.add(
+                item["image"], item["aux"], item["action"], item["reward"], done,
+                logprob=item["logprob"], value=item["value"],
+            )
+        self.total_transitions += 1
+        self._episode_transitions += 1
+        if self.total_transitions - self._last_logged >= 100:
+            self._last_logged = self.total_transitions
+            stats = self.tracker.stats
+            parts = self.last_reward_parts
+            self.log_callback(
+                "RL %s steps=%d reward=%.3f parts(no_kill=%.3f clean=%.3f "
+                "engage=%.3f) kills=%d clean_kills=%d hp_lost=%.1f"
+                % (self.mode, self.total_transitions, self.last_reward,
+                   parts.get("no_kill_penalty", 0.0),
+                   parts.get("clean_kill_bonus", 0.0),
+                   parts.get("engage_bonus", 0.0),
+                   stats["kills"], stats["clean_kills"],
+                   stats["hp_lost"])
+            )
+
+    def continue_episode(self) -> None:
+        """Record the last transition as non-terminal before a new RL action."""
+        self._append(done=False)
+
+    def end_episode(self) -> None:
+        """Finish the current RL episode and release every RL-held key."""
+        self._append(done=True)
+        # A pending action has no next observation; it cannot be used as a
+        # training transition.  Drop it and make sure its keys are released.
+        self.pending = None
+        self.completed = None
+        self.key_controller.release_all()
+        self.prev_action = 0
+        if self._episode_transitions > 0:
+            self.episodes += 1
+        self._episode_transitions = 0
+
+    def apply_current_action(self) -> None:
+        if self.pending is None:
+            raise RuntimeError("no RL action is pending")
+        self.key_controller.apply(self.pending["action"])
+        time.sleep(max(0.0, float(self.config.action_interval)))
+
+    def face_direction(self, direction: int) -> None:
+        """Controller assist: release combat keys and turn to a target side.
+
+        This is not an RL action.  It is used only when the selected attack
+        target lies on the opposite side, so the policy remains responsible
+        for attack/movement decisions while the game receives the facing step.
+        """
+        if int(direction) == 0:
+            return
+        self.key_controller.release_all()
+        key = "left" if int(direction) < 0 else "right"
+        self.io.tap(key, 0.045, 0.03)
+
+    def release(self) -> None:
+        self.key_controller.release_all()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.end_episode()
+        self.release()
+        ended_at = time.time()
+        duration = max(0.0, ended_at - self.started_at)
+        stats = self.tracker.stats
+        rates = {
+            "wall_seconds": duration,
+            "transitions_per_second": (
+                self.total_transitions / duration if duration > 0 else 0.0),
+            "kills_per_minute": (
+                stats["kills"] * 60.0 / duration if duration > 0 else 0.0),
+            "clean_kills_per_minute": (
+                stats["clean_kills"] * 60.0 / duration if duration > 0 else 0.0),
+        }
+        summary = {
+            "time": datetime.now().isoformat(timespec="seconds"),
+            "mode": self.mode,
+            "checkpoint_mode": self.checkpoint_mode,
+            "policy_path": str(self.policy_path),
+            "input_height": self.model.input_height,
+            "input_width": self.model.input_width,
+            "crop_width": self.config.crop_width,
+            "crop_height": self.config.crop_height,
+            "player_y_offset": self.config.player_y_offset,
+            "action_interval": self.config.action_interval,
+            "deterministic": self.deterministic,
+            "transitions": self.total_transitions,
+            "episodes": self.episodes,
+            "total_reward": self.total_reward,
+            "started_at": datetime.fromtimestamp(self.started_at).isoformat(
+                timespec="seconds"),
+            "ended_at": datetime.fromtimestamp(ended_at).isoformat(
+                timespec="seconds"),
+            "rates": rates,
+            "reward_weights": asdict(self.tracker.weights),
+            "tracker": dict(stats),
+        }
+        if self.recorder is not None:
+            try:
+                self.recorder.flush(done=False)
+            except Exception as exc:
+                self.log_callback(f"RL recorder flush failed: {type(exc).__name__}: {exc}")
+            if self.record_dir is not None:
+                try:
+                    path = self.record_dir / (
+                        "summary_%s.json" % datetime.now().strftime("%Y%m%d_%H%M%S"))
+                    path.write_text(
+                        json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8")
+                    self.log_callback(f"RL session summary written: {path}")
+                except Exception as exc:
+                    self.log_callback(f"RL summary write failed: {type(exc).__name__}: {exc}")
+        self.log_callback(
+            "RL session closed: mode=%s transitions=%d episodes=%d total_reward=%.2f "
+            "kills=%d clean_kills=%d hp_lost=%.1f no_kill_penalty=%.2f"
+            % (self.mode, self.total_transitions, self.episodes, self.total_reward,
+               self.tracker.stats["kills"], self.tracker.stats["clean_kills"],
+               self.tracker.stats["hp_lost"],
+               self.tracker.stats["no_kill_penalty_total"])
+        )

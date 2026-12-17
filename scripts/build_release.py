@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 EXCLUDED_DIRS = {
     ".git", ".venv", "dist", "__pycache__", ".pytest_cache",
     "bot/logs", "bot/captures", "third_party/easymaple",
+    "bot/rl_data", "bot/rl_models",
 }
 EXCLUDED_ANYWHERE = {".git", ".venv", "dist", "__pycache__",
                      ".pytest_cache", ".idea", ".vscode"}
@@ -24,6 +25,7 @@ EXCLUDED_FILES = {
     "bot/live_status.json", "bot/live_history.csv",
     "bot/STOP", "bot/FORCE_DRY", "bot/FORCE_BLUE_DRY",
     "bot/tuning.json", "bot/tuning.json.tmp",
+    "bot/keybinds.json", "bot/keybinds.json.tmp",
     "bot/chat_settings.json", "bot/chat_settings.json.tmp",
     "bot/nameplate.png",
 }

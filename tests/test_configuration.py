@@ -27,6 +27,7 @@ def test_control_room_files_exist():
         "scripts/launch_panel.ps1",
         "tools/dashboard.py",
         "tools/panel_data.py",
+        "bot/keybinds.py",
         "assets/app.ico",
         "docs/assets/dashboard-preview.png",
         "bot/tuning.py",
@@ -35,5 +36,7 @@ def test_control_room_files_exist():
         "bot/capture_store.py",
         "bot/party_log.py",
         "docs/CHAT_ASSISTANT.md",
+        "docs/RL_COMBAT.md",
+        "requirements-rl.txt",
     ):
         assert (root / relative).is_file(), relative

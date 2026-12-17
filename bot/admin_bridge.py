@@ -71,6 +71,7 @@ def start_job(script: str, args: list[str], name: str | None = None) -> dict:
     log_fh = log_path.open("ab")
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     proc = subprocess.Popen(
         [str(PYTHON), "-u", str(path), *safe_args],

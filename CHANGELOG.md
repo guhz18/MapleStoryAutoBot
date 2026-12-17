@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Combat-only RL policy action space: movement (`left/right/up/down/jump`) and
+  three attack categories (normal/strong/group, each with hold and tap
+  variants). Potions, sitting, pickup, drop, lie-detector handling and all
+  buffs are now explicitly safety/supervisor-layer work and are not model
+  outputs.
+- Multi-buff scheduler with independent per-buff keys and periods, plus a
+  control-room “键位设置” dialog for every combat/safety output key
+  (movement, jump, attacks, HP/MP potions, pickup, sit and multiple buffs).
+  Bindings persist in an ignored `bot/keybinds.json`; the controller reloads
+  them live and releases old held keys before switching. The old numeric
+  `defense_buff_interval` tuning field/CLI flag is retired in favor of the
+  buff list.
+- Explicit RL combat-mode safety: entering dry-potion bottom rest ends the
+  RL episode and releases keys; potion logic and lie-detector detection
+  likewise suspend combat, and the old controller resumes RL only after the
+  safety state ends. Buffs are scheduled independently and do not end the
+  episode.
+- Added the key-binding/safety tests and archived the pre-redesign datasets
+  and models. Updated the RL documentation for the combat-only action space.
+- Redirected controller stdout/stderr now use UTF-8 so Chinese buff names and
+  safety messages survive the admin bridge's UTF-8 log reader.
+- Optional RL controller assist to face the nearest in-range target before
+  attack actions (group attacks pick the side with more targets); enabled by
+  default for RL, disable with `--no-rl-auto-face`.
+
+### Changed
+
+- Existing tuning and local-combat behavior remain the default when RL is
+  disabled; the legacy defense-buff schedule is preserved by the default
+  buff row (`1` every 240 seconds).
+- Training data, models and configuration backups can be stored outside the
+  repository on an external drive; this setup uses an organized
+  `E:\MapleStoryAutoBot-RL` directory.
+
 ## 0.1.0 - 2026-12-16
 
 Initial public source preview. Windows-only; requires a user-supplied

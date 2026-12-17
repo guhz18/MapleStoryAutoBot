@@ -29,7 +29,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from bot.policy import Action, ActionModel, FULL_REST_HP, FULL_REST_MP
+from bot import keybinds
 from bot import tuning
+from bot.rl.config import DEFAULT_RL_CONFIG, RlConfig
 from bot.chat_assistant import ChatAssistant
 from bot.capture_store import prune_captures
 from bot.party_log import PartyAcceptLog
@@ -56,9 +58,29 @@ FORCE_BLUE_DRY_FILE = ROOT / "bot" / "FORCE_BLUE_DRY"
 
 GROUND_REGIONS = ("ground_left", "ground_middle", "ground_right", "pipe_right")
 SAFE_REST_REGIONS = ("ground_left", "ground_middle", "ground_right")
+RL_LEGACY_SAFETY_ACTIONS = frozenset({
+    "drink_hp", "drink_mp", "sit", "stand", "wait", "evade", "pickup",
+})
 DRY_REST_DESCENT_TIMEOUT = 20.0
 DRY_REST_COOLDOWN = 30.0
-DEFENSE_BUFF_KEY = "1"
+
+
+def rl_config_from_args(args: argparse.Namespace) -> RlConfig:
+    """Build the local-crop configuration from CLI overrides.
+
+    The model input size is fixed by ``DEFAULT_RL_CONFIG``; only the native
+    crop size and vertical player offset are adjustable at collection time.
+    """
+    return RlConfig(
+        crop_width=int(getattr(args, "rl_crop_width", DEFAULT_RL_CONFIG.crop_width)),
+        crop_height=int(getattr(args, "rl_crop_height", DEFAULT_RL_CONFIG.crop_height)),
+        input_width=DEFAULT_RL_CONFIG.input_width,
+        input_height=DEFAULT_RL_CONFIG.input_height,
+        player_y_offset=int(getattr(args, "rl_crop_y_offset",
+                                    DEFAULT_RL_CONFIG.player_y_offset)),
+        action_interval=float(getattr(args, "rl_interval",
+                                      DEFAULT_RL_CONFIG.action_interval)),
+    )
 LOOT_SWEEP_BURST = 12
 LOOT_SWEEP_AIR_BURST = 6
 LOOT_SWEEP_FINISH_BURST = 8
@@ -165,7 +187,21 @@ class LiveBot:
                 f"lie-detector popup template not found: {popup_path}. "
                 "Restore the shipped template or pass --lie-popup-template."
             )
-        self.io = GameIO()
+        keybind_path_arg = getattr(args, "keybinds", None)
+        if keybind_path_arg is None:
+            keybind_path_arg = keybinds.KEYBINDS_FILE
+        self.keybinds_path = Path(keybind_path_arg).expanduser().resolve()
+        self._keybinds_mtime_ns = None
+        self._keybinds_error = ""
+        loaded_bindings, keybind_error = keybinds.load_keybinds_or_default(
+            self.keybinds_path)
+        self.keybinds = loaded_bindings
+        self._keybinds_error = keybind_error
+        try:
+            self._keybinds_mtime_ns = self.keybinds_path.stat().st_mtime_ns
+        except OSError:
+            self._keybinds_mtime_ns = None
+        self.io = keybinds.BindingIO(GameIO(), self.keybinds)
         self.v = Vision(str(nameplate_path), popup_template=str(popup_path))
         if self.v.nameplate is None:
             raise FileNotFoundError(f"could not read nameplate template: {nameplate_path}")
@@ -186,7 +222,6 @@ class LiveBot:
         self.model.mp_skill_x_min_dry = args.skill_x_min_mp_dry
         self.model.mp_skill_c_min_dry = args.skill_c_min_mp_dry
         self.model.group_min_targets = args.group_min
-        self.defense_buff_interval = float(args.defense_buff_interval)
         self.loot_sweep_interval = float(args.loot_sweep_interval)
         self.loot_sweep_coverage = int(getattr(args, "loot_sweep_coverage", 80))
         self.capture_interval = float(getattr(args, "capture_interval", 0.0))
@@ -245,7 +280,10 @@ class LiveBot:
         self.dry_rest_mode = False
         self.dry_rest_since = 0.0
         self.dry_rest_cooldown_until = 0.0
-        self.next_defense_buff_at = 0.0
+        self.buff_scheduler = keybinds.BuffScheduler(self.keybinds)
+        self.buff_refreshes = 0
+        self.rl_pause_reason = ""
+        self.rl_auto_faces = 0
         self.next_loot_sweep_at = 0.0
         self.breaks = 0
         self.mouse_fidgets = 0
@@ -266,6 +304,54 @@ class LiveBot:
             chat_log_path=CHAT_HISTORY_LOG,
         )
         self.party_accept_log = PartyAcceptLog(PARTY_ACCEPT_LOG)
+        self.rl_config = rl_config_from_args(args)
+        self.rl_session = None
+        self.rl_expert = None
+        rl_policy = getattr(args, "rl_policy", None)
+        if rl_policy:
+            from bot.rl.runtime import RlCombatSession
+            self.rl_session = RlCombatSession(
+                policy_path=rl_policy,
+                config=self.rl_config,
+                io=self.io,
+                mode=getattr(args, "rl_mode", None),
+                record_dir=getattr(args, "rl_record_dir", None),
+                deterministic=bool(getattr(args, "rl_deterministic", False)),
+                threads=int(getattr(args, "rl_threads", 2)),
+                log=self.log,
+            )
+            if getattr(args, "rl_expert_dir", None):
+                self.log("RL expert recording is disabled while --rl-policy is active")
+        elif getattr(args, "rl_expert_dir", None):
+            from bot.rl.expert import RlExpertRecorder
+            self.rl_expert = RlExpertRecorder(
+                getattr(args, "rl_expert_dir"),
+                config=self.rl_config,
+                attack_hold=bool(getattr(args, "attack_hold", True)),
+                hold_skills=bool(getattr(args, "hold_skills", True)),
+                log=self.log,
+            )
+        if self.rl_session is not None or self.rl_expert is not None:
+            try:
+                if self.io.ensure_window_on_screen():
+                    self.log("recentered game window for RL capture")
+            except Exception as exc:
+                self.log(f"RL window recenter failed: {type(exc).__name__}: {exc}")
+        if self._keybinds_error:
+            self.log(f"keybind settings ignored; using defaults: {self._keybinds_error}")
+        else:
+            self.log(
+                "keybinds loaded: "
+                + ", ".join(
+                    f"{field.key}={self.keybinds.key(field.key)}"
+                    for field in keybinds.KEYBIND_FIELDS
+                )
+                + "; buffs: "
+                + (", ".join(
+                    f"{buff.name}={buff.key}/{buff.interval:g}s"
+                    for buff in self.keybinds.buffs
+                ) or "none")
+            )
         if args.auto_solve_lie:
             preload_lie_solver(self.log)
 
@@ -300,6 +386,15 @@ class LiveBot:
     def dry_rest_complete(self, obs: Observation) -> bool:
         return obs.hp >= FULL_REST_HP and obs.mp >= FULL_REST_MP
 
+    def begin_dry_rest(self, obs: Observation, now: float) -> None:
+        """Enter safety rest mode and detach the combat policy immediately."""
+        self.dry_rest_mode = True
+        self.dry_rest_since = now
+        self.log(f"HP potions dry and HP {obs.hp}% low; heading to the bottom rest floor")
+        if getattr(self, "rl_session", None) is not None:
+            self.release_ctrl()
+            self.log("RL combat suspended: potion/rest safety mode")
+
     def finish_bottom_rest(self) -> None:
         self.dry_rest_mode = False
         if self.potions_exhausted:
@@ -307,11 +402,6 @@ class LiveBot:
             self.potion_failures = 0
             self.log("full rest complete; HP potion attempts re-enabled")
         self.log("bottom-floor rest complete; HP and MP full; returning to the hunting floor")
-
-    def defense_buff_due(self, now: float, player_visible: bool = True) -> bool:
-        """True when the defense-buff hotkey should be refreshed."""
-        return (player_visible and not self.dry_rest_mode and
-                not self.sitting and now >= self.next_defense_buff_at)
 
     def loot_sweep_due(self, now: float, *, player_visible: bool, region: str | None,
                        hp: float) -> bool:
@@ -333,11 +423,9 @@ class LiveBot:
                                         int(values["capture_limit_mb"])))
         self.model.hp_potion_threshold = int(values["hp_potion"])
         self.model.mp_potion_threshold = int(values["mp_potion"])
-        self.defense_buff_interval = float(values["defense_buff_interval"])
         self.loot_sweep_interval = float(values["loot_sweep_interval"])
         self.args.hp_potion = int(values["hp_potion"])
         self.args.mp_potion = int(values["mp_potion"])
-        self.args.defense_buff_interval = self.defense_buff_interval
         self.args.loot_sweep_interval = self.loot_sweep_interval
         self.args.floor_dwell = float(values["floor_dwell"])
         self.args.empty_switch = float(values["empty_switch"])
@@ -349,9 +437,6 @@ class LiveBot:
         self.loot_sweep_coverage = int(values["loot_sweep_coverage"])
         self.args.loot_sweep_coverage = self.loot_sweep_coverage
         now = time.time()
-        if self.next_defense_buff_at:
-            self.next_defense_buff_at = min(
-                self.next_defense_buff_at, now + self.defense_buff_interval)
         if self.next_loot_sweep_at:
             self.next_loot_sweep_at = min(
                 self.next_loot_sweep_at, now + self.loot_sweep_interval)
@@ -393,6 +478,96 @@ class LiveBot:
         self.log("tuning applied: " + ", ".join(
             f"{field.key}={values[field.key]}" for field in tuning.TUNING_FIELDS
         ))
+
+    def load_keybinds(self) -> None:
+        """Reload key bindings when the local file changes."""
+        if not self.keybinds_path:
+            return
+        try:
+            stamp = self.keybinds_path.stat().st_mtime_ns
+        except OSError:
+            return
+        if stamp == self._keybinds_mtime_ns:
+            return
+        try:
+            new_bindings = keybinds.load_keybinds_file(self.keybinds_path)
+        except (OSError, keybinds.KeybindError) as exc:
+            message = str(exc)
+            if message != self._keybinds_error:
+                self._keybinds_error = message
+                self.log(f"keybind settings ignored: {message}")
+            return
+        self._keybinds_error = ""
+        self._keybinds_mtime_ns = stamp
+        self.apply_keybinds(new_bindings)
+
+    def apply_keybinds(self, new_bindings: keybinds.KeyBindings) -> None:
+        """Release old keys, then switch every output to the new bindings."""
+        try:
+            self.release_ctrl()
+        except Exception:
+            pass
+        self.keybinds = new_bindings
+        self.io.set_bindings(new_bindings)
+        self.buff_scheduler.sync(new_bindings)
+        buffs = ", ".join(
+            f"{buff.name}={buff.key}/{buff.interval:g}s"
+            for buff in new_bindings.buffs
+        ) or "none"
+        self.log("keybindings applied: " + ", ".join(
+            f"{field.key}={new_bindings.key(field.key)}"
+            for field in keybinds.KEYBIND_FIELDS
+        ) + f"; buffs: {buffs}")
+
+    def refresh_due_buffs(self, obs: Observation, now: float) -> None:
+        """Press each due buff key; this is safety-layer work, not RL output."""
+        if obs.player is None or self.sitting or self.dry_rest_mode:
+            return
+        due = self.buff_scheduler.due(now)
+        if not due:
+            return
+        try:
+            if not self.io.ensure_foreground(timeout=0.05):
+                return
+        except Exception:
+            return
+        pressed: list[str] = []
+        for buff in due:
+            try:
+                self.io.raw_tap(
+                    buff.key, self.jitter(0.08, 0.15, lo=0.05), 0.0)
+            except Exception as exc:
+                self.log(
+                    f"buff refresh failed ({buff.name}/{buff.key}): "
+                    f"{type(exc).__name__}: {exc}"
+                )
+            else:
+                self.buff_refreshes += 1
+                pressed.append(buff.name)
+            self.buff_scheduler.mark(buff, time.time())
+        if pressed:
+            self.log("buffs refreshed: " + ", ".join(pressed))
+
+    def rl_attack_face_direction(self, same: list[dict],
+                                 action_name: str) -> int:
+        """Return -1/1 when an RL attack should turn toward its target side."""
+        if not same:
+            return 0
+        in_range = [m for m in same if m["dist"] <= self.model.attack_range]
+        if not in_range:
+            return 0
+        if action_name.startswith("group_attack"):
+            left = [m for m in in_range if m.get("dx", 0.0) < -1.0]
+            right = [m for m in in_range if m.get("dx", 0.0) > 1.0]
+            if len(left) != len(right):
+                return -1 if len(left) > len(right) else 1
+        target = min(in_range, key=lambda m: m["dist"])
+        dx = float(target.get("dx", 0.0))
+        if dx < -1.0:
+            return -1
+        if dx > 1.0:
+            return 1
+        return 0
 
     def write_status(self, obs: Observation, action: Action | None, same: list[dict],
                      shot: str = "", now: float | None = None) -> None:
@@ -442,6 +617,22 @@ class LiveBot:
             "screenshot": shot,
             "stop_reason": self.stop_reason,
         }
+        rl = getattr(self, "rl_session", None)
+        if rl is not None:
+            payload["rl"] = {
+                "mode": rl.mode,
+                "steps": rl.total_transitions,
+                "episodes": rl.episodes,
+                "total_reward": round(rl.total_reward, 4),
+                "last_reward": round(rl.last_reward, 4),
+                "kills": rl.tracker.stats["kills"],
+                "clean_kills": rl.tracker.stats["clean_kills"],
+                "hp_lost": round(rl.tracker.stats["hp_lost"], 2),
+                "no_kill_penalty": round(
+                    rl.tracker.stats["no_kill_penalty_total"], 3),
+                "moved": round(rl.tracker.stats["moved"], 2),
+                "auto_faces": int(getattr(self, "rl_auto_faces", 0)),
+            }
         text = json.dumps(payload, ensure_ascii=False, indent=2)
         tmp = STATUS_FILE.with_suffix(".json.tmp")
         status_ok = False
@@ -508,6 +699,13 @@ class LiveBot:
     def capture_checked(self):
         focus_lost_logged = False
         while True:
+            if (getattr(self, "rl_session", None) is not None
+                    or getattr(self, "rl_expert", None) is not None):
+                try:
+                    if self.io.ensure_window_on_screen():
+                        self.log("RL capture: recentered game window")
+                except Exception:
+                    pass
             if not self.io.is_foreground():
                 # Do not keep attack keys held while another window owns the
                 # foreground, and do not send any more keys until the game is
@@ -546,6 +744,12 @@ class LiveBot:
                     winsound.MessageBeep(winsound.MB_ICONHAND)
                 except Exception:
                     pass
+            # The combat policy must not keep holding attack/movement keys
+            # while the lie-detector mini-game owns the screen.
+            try:
+                self.release_ctrl()
+            except Exception:
+                pass
             raise LieDetectorDetected("lie detector popup on screen")
         return img
 
@@ -590,6 +794,17 @@ class LiveBot:
         """Release all held attack keys (Ctrl and any held X/C)."""
         self.release_ctrl_only()
         self.release_skill()
+        self.rl_end_episode()
+
+    def rl_end_episode(self) -> None:
+        """End any active RL control segment and release its held keys."""
+        session = getattr(self, "rl_session", None)
+        if session is None:
+            return
+        try:
+            session.end_episode()
+        except Exception as exc:
+            self.log(f"RL episode end failed: {type(exc).__name__}: {exc}")
 
     def hold_ctrl(self) -> None:
         if self.skill_held:
@@ -1339,6 +1554,21 @@ class LiveBot:
     # --------------------------------------------------------------- actions
     def execute(self, action: Action, obs: Observation, now: float) -> Observation | None:
         kind = action.kind
+        if kind.startswith("rl:"):
+            session = getattr(self, "rl_session", None)
+            if session is None:
+                self.log("RL action requested without an RL session")
+                return None
+            if self.sitting:
+                self.rl_end_episode()
+                return None
+            # Legacy attack keys are not part of the RL session's state.
+            self.release_ctrl_only()
+            self.release_skill()
+            session.apply_current_action()
+            return None
+        if getattr(self, "rl_session", None) is not None:
+            self.rl_end_episode()
         # Keep Ctrl held across a transient "nameplate not visible" frame so
         # auto-attack is not interrupted by a perception hiccup.  When holding
         # X/C, release only Ctrl for a skill step so the held skill can keep
@@ -1373,11 +1603,6 @@ class LiveBot:
                         break
             finally:
                 self.io.key_up("left")
-            return None
-        if kind == "buff_defense":
-            self.io.tap(DEFENSE_BUFF_KEY, self.jitter(0.08, 0.15, lo=0.05), 0.08)
-            self.next_defense_buff_at = time.time() + self.defense_buff_interval
-            self.log("defense buff refreshed (key 1)")
             return None
         if kind == "loot_sweep":
             taps_before = self.pickup_taps
@@ -1614,6 +1839,27 @@ class LiveBot:
         img, obs = self.observe()
         self.last_obs = obs
         initial_region = classify_region(obs.dot)
+        if initial_region is None:
+            # A previous stop can leave the character on a rope or in mid-air.
+            # Previously this aborted immediately; give it one short chance to
+            # settle onto a supported platform before deciding to abort.
+            self.log(f"startup dot {obs.dot} has no known platform; trying to settle")
+            try:
+                time.sleep(0.5)
+                img, obs = self.observe()
+                self.last_obs = obs
+                initial_region = classify_region(obs.dot)
+                if initial_region is None:
+                    for key, hold in (("down", 0.6), ("up", 0.7), ("down", 0.7)):
+                        self.io.tap(key, hold, 0.15)
+                        img, obs = self.observe()
+                        self.last_obs = obs
+                        initial_region = classify_region(obs.dot)
+                        if initial_region is not None:
+                            break
+            except Exception as exc:
+                self.log(f"startup settle failed: {type(exc).__name__}: {exc}")
+                initial_region = None
         if initial_region in ("ground_left", "ground_middle", "ground_right", "pipe_right"):
             if self.recover_from_ground():
                 img, obs = self.observe()
@@ -1648,6 +1894,7 @@ class LiveBot:
         while True:
             now = time.time()
             self.load_tuning()
+            self.load_keybinds()
             self.chat.refresh()
             if self.requested_stop():
                 self.log(f"stop requested: {self.stop_reason}")
@@ -1678,6 +1925,12 @@ class LiveBot:
             self.last_exp = obs.exp
             if obs.hp < self.last_hp:
                 self.last_damage_time = now
+            if getattr(self, "rl_session", None) is not None:
+                try:
+                    self.rl_session.begin_step(obs, now)
+                except Exception as exc:
+                    self.log(f"RL transition update failed: {type(exc).__name__}: {exc}")
+                    self.rl_end_episode()
 
             region = classify_region(obs.dot)
             dry = self.potions_are_dry()
@@ -1693,9 +1946,7 @@ class LiveBot:
                              "falling back to normal dry-potion survival")
             elif (dry and obs.hp <= self.model.hp_rest_threshold and
                   now >= self.dry_rest_cooldown_until):
-                self.dry_rest_mode = True
-                self.dry_rest_since = now
-                self.log(f"HP potions dry and HP {obs.hp}% low; heading to the bottom rest floor")
+                self.begin_dry_rest(obs, now)
 
             # Automatically recover if knockback shoves the character off the
             # raised platforms.  The recovery methods release every held key
@@ -1756,6 +2007,8 @@ class LiveBot:
                     obs.player is not None and
                     not (164.5 <= obs.dot[1] < 171.5) and
                     (obs.dot[0] < 66.0 or obs.dot[0] > 132.0)):
+                if getattr(self, "rl_session", None) is not None:
+                    self.rl_end_episode()
                 try:
                     self.ensure_safe_center(obs.dot)
                 except LieDetectorDetected:
@@ -1842,9 +2095,6 @@ class LiveBot:
                     else:
                         action = Action("wait", reason="potions dry; aligning with the bottom floor",
                                         score=500.0)
-            elif self.defense_buff_due(now, obs.player is not None):
-                action = Action("buff_defense", reason="refresh defense buff",
-                                score=1500.0)
             elif (not self.sitting and obs.player is not None
                   and obs.hp > self.model.hp_potion_threshold
                   and self.chat.reply_due(now)):
@@ -1854,6 +2104,11 @@ class LiveBot:
                                       region=region, hp=obs.hp):
                 action = Action("loot_sweep", reason="periodic pickup sweep",
                                 score=1450.0)
+            if action is None:
+                # Buffs are scheduled safety-layer actions and never selected
+                # by the combat policy.  They do not end the RL episode.
+                self.refresh_due_buffs(obs, now)
+            model_decided = False
             if action is None:
                 action = self.model.decide(
                     obs, same, (lo, hi),
@@ -1871,8 +2126,57 @@ class LiveBot:
                     mp_potion_ready=now >= self.next_blue_potion_at,
                     dry_rest=(self.dry_rest_mode and region in SAFE_REST_REGIONS),
                 )
+                model_decided = True
             if not self.dry_rest_mode and self.loot_opportunity(obs, action, same, now):
                 action = Action("pickup", reason="auto pickup nearby drops", score=55.0)
+            if (model_decided and getattr(self, "rl_expert", None) is not None
+                    and obs.player is not None):
+                try:
+                    self.rl_expert.record(img, obs, action)
+                except Exception as exc:
+                    self.log(f"RL expert record failed: {type(exc).__name__}: {exc}")
+            if (model_decided and getattr(self, "rl_session", None) is not None
+                    and obs.player is not None and not self.sitting
+                    and not self.dry_rest_mode
+                    and action.kind not in RL_LEGACY_SAFETY_ACTIONS):
+                session = self.rl_session
+                try:
+                    in_range = sum(
+                        1 for m in same if m["dist"] <= self.model.attack_range)
+                    decision = session.choose_action(
+                        img, obs, targets_in_range=in_range)
+                except Exception as exc:
+                    self.log(f"RL policy step failed: {type(exc).__name__}: {exc}")
+                    self.rl_end_episode()
+                else:
+                    if decision is None:
+                        self.rl_end_episode()
+                    else:
+                        if decision.name in ("left", "right"):
+                            self.facing = -1 if decision.name == "left" else 1
+                        face = 0
+                        if (getattr(self.args, "rl_auto_face", True)
+                                and decision.name.startswith(
+                                    ("normal_attack_", "strong_attack_",
+                                     "group_attack_"))):
+                            face = self.rl_attack_face_direction(same, decision.name)
+                        try:
+                            if face and face != self.facing:
+                                session.face_direction(face)
+                                self.facing = face
+                                self.rl_auto_faces += 1
+                        except Exception as exc:
+                            self.log(
+                                f"RL auto-face failed: {type(exc).__name__}: {exc}"
+                            )
+                            self.rl_end_episode()
+                        else:
+                            session.continue_episode()
+                            action = Action(
+                                kind="rl:" + decision.name,
+                                reason=f"RL {session.mode} local combat",
+                                score=float(decision.value),
+                            )
             self.last_decision = action
 
             # Log meaningful decision changes, not every 0.25 s of sameness.
@@ -1926,6 +2230,16 @@ class LiveBot:
             self.io.close()
         except Exception:
             pass
+        if getattr(self, "rl_expert", None) is not None:
+            try:
+                self.rl_expert.close()
+            except Exception as exc:
+                self.log(f"RL expert dataset close failed: {type(exc).__name__}: {exc}")
+        if getattr(self, "rl_session", None) is not None:
+            try:
+                self.rl_session.close()
+            except Exception as exc:
+                self.log(f"RL session close failed: {type(exc).__name__}: {exc}")
         self.log(f"live bot stopped: {self.stop_reason}")
         return 0
 
@@ -1936,6 +2250,36 @@ def parse_args() -> argparse.Namespace:
                     help="tuning JSON path (the control panel supplies this for live tuning)")
     ap.add_argument("--chat-settings", default=None,
                     help="chat-assistant JSON path (API key and auto-reply/party switches)")
+    ap.add_argument("--keybinds", default=None,
+                    help="key-binding/buff JSON path (the control panel supplies this)")
+    ap.add_argument("--rl-policy", default=None,
+                    help="optional RL combat checkpoint; enables the low-level RL backend")
+    ap.add_argument("--rl-mode", choices=("dodge", "berserk", "balanced"), default=None,
+                    help="RL reward mode (defaults to the checkpoint's mode)")
+    ap.add_argument("--rl-crop-width", type=int,
+                    default=DEFAULT_RL_CONFIG.crop_width,
+                    help="native-pixel player-centered crop width for RL input")
+    ap.add_argument("--rl-crop-height", type=int,
+                    default=DEFAULT_RL_CONFIG.crop_height,
+                    help="native-pixel player-centered crop height for RL input")
+    ap.add_argument("--rl-crop-y-offset", type=int,
+                    default=DEFAULT_RL_CONFIG.player_y_offset,
+                    help="pixels below the nameplate center used as the crop center")
+    ap.add_argument("--rl-interval", type=float,
+                    default=DEFAULT_RL_CONFIG.action_interval,
+                    help="policy decision interval while RL controls local combat")
+    ap.add_argument("--rl-record-dir", default=None,
+                    help="record RL transitions (images, actions, rewards) for training")
+    ap.add_argument("--rl-expert-dir", default=None,
+                    help="record legacy local-combat decisions for BC warm-start data")
+    ap.add_argument("--rl-deterministic", action="store_true",
+                    help="use argmax actions instead of sampling during RL inference")
+    ap.add_argument("--rl-auto-face", action=argparse.BooleanOptionalAction,
+                    default=True,
+                    help="turn the character toward the nearest in-range target "
+                         "before RL attack actions (controller assist)")
+    ap.add_argument("--rl-threads", type=int, default=2,
+                    help="PyTorch CPU threads for RL inference (default 2)")
     ap.add_argument("--seconds", type=float, default=0.0,
                     help="stop after N seconds (0 = run until STOP/F9)")
     ap.add_argument("--max-runtime", type=float, default=0.0)
@@ -1965,9 +2309,6 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--mp-potion", type=int,
                     default=int(tuning.DEFAULT_TUNING["mp_potion"]),
                     help="use a blue potion when MP%% is at or below this value")
-    ap.add_argument("--defense-buff-interval", type=float,
-                    default=float(tuning.DEFAULT_TUNING["defense_buff_interval"]),
-                    help="seconds between defense-buff key presses")
     ap.add_argument("--loot-sweep-interval", type=float,
                     default=float(tuning.DEFAULT_TUNING["loot_sweep_interval"]),
                     help="seconds between periodic loot sweeps")
@@ -2202,7 +2543,18 @@ def _run_with_lie_solver(bot) -> int:
             return 4
 
 
+def _configure_redirected_stdio() -> None:
+    """Keep the admin bridge's UTF-8 log reader in sync with redirected logs."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is not None and not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
+    _configure_redirected_stdio()
     bot = None
     try:
         try:
@@ -2217,3 +2569,15 @@ if __name__ == "__main__":
                 bot.chat.stop()
             except Exception:
                 pass
+            session = getattr(bot, "rl_session", None)
+            if session is not None:
+                try:
+                    session.close()
+                except Exception:
+                    pass
+            expert = getattr(bot, "rl_expert", None)
+            if expert is not None:
+                try:
+                    expert.close()
+                except Exception:
+                    pass

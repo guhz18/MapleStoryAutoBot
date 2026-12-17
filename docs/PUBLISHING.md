@@ -10,8 +10,8 @@ EasyMaple 没有被包含；不要在未确认其许可的情况下把 `third_pa
 
 ## 2. 发布内容审查
 
-1. 确认 `bot/nameplate.png`、`bot/admin_token.txt`、`bot/live_*`、`bot/tuning.json` / `.tmp`、`bot/chat_settings.json` / `.tmp`、`bot/logs/`、`bot/captures/` 均不在待提交文件里（`.gitignore` 和发布构建均已列出）；`chat_settings.json` 含明文 DeepSeek API Key，也绝不能进入发布包或日志。
-2. 确认没有 `third_party/easymaple/` 或模型权重被提交。
+1. 确认 `bot/nameplate.png`、`bot/admin_token.txt`、`bot/live_*`、`bot/tuning.json` / `.tmp`、`bot/keybinds.json` / `.tmp`、`bot/chat_settings.json` / `.tmp`、`bot/logs/`、`bot/captures/`、`bot/rl_data/`、`bot/rl_models/` 均不在待提交文件里（`.gitignore` 和发布构建均已列出）；`chat_settings.json` 含明文 DeepSeek API Key，也绝不能进入发布包或日志。
+2. 确认没有 `third_party/easymaple/` 或模型权重被提交；RL 训练数据/模型可由用户在仓库外维护，例如本机的 `E:\MapleStoryAutoBot-RL`。
 3. 确认没有本地测试视频、你自己的账号名、服务器地址或私有账号/支付配置。
 4. 检查是否保留游戏界面模板 `bot/lie_detector.png`、`bot/lie_success_dialog.png`；若你的发布政策或当地法律不允许，应删除并让使用者自行截取替换。
 5. `bot/lie_handler.py` 默认启用测谎检测/自动求解；若要公开发布，请在 README/仓库简介中明确它依赖未分发的 EasyMaple，并保留风险声明。

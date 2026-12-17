@@ -22,6 +22,11 @@ bot/tuning.json.tmp
 bot/chat_settings.json
 bot/chat_settings.json.tmp
 
+# RL training recordings and intermediate checkpoints.
+bot/rl_data/
+bot/rl_models/
+bot/keybinds.json
+
 # User-specific calibration assets.
 bot/nameplate.png
 
