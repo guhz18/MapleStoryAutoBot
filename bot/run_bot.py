@@ -2466,6 +2466,9 @@ def parse_args() -> argparse.Namespace:
                     help="admin recovery helper: click a game-client point, then exit")
     ap.add_argument("--ui-tap", action="append", default=[],
                     help="admin recovery helper: tap a key before --ui-click, then exit")
+    ap.add_argument("--ui-actions", default=None,
+                    help="admin recovery helper: semicolon-separated low-level key/mouse "
+                         "steps, e.g. 'down:left; tap:alt; wait:0.4; up:left'")
     return ap.parse_args()
 
 
@@ -2673,6 +2676,46 @@ if __name__ == "__main__":
     bot = None
     try:
         args = parse_args()
+        if args.ui_actions:
+            io = GameIO()
+            io.focus(settle=0.1)
+            held: set[str] = set()
+            try:
+                for raw in args.ui_actions.split(";"):
+                    step = raw.strip()
+                    if not step:
+                        continue
+                    op, _, rest = step.partition(":")
+                    if op == "wait":
+                        time.sleep(float(rest))
+                    elif op == "tap":
+                        io.tap(rest, 0.06, 0.08)
+                    elif op == "down":
+                        io.key_down(rest)
+                        held.add(rest)
+                    elif op == "up":
+                        io.key_up(rest)
+                        held.discard(rest)
+                    elif op == "hold":
+                        key, seconds = rest.split(":", 1)
+                        io.key_down(key)
+                        time.sleep(float(seconds))
+                        io.key_up(key)
+                    elif op == "click":
+                        x, y = rest.split(":", 1)
+                        io.click_client(int(x), int(y))
+                    elif op == "capture":
+                        io.capture(focus=False).save(rest)
+                    else:
+                        raise ValueError(f"unknown ui action: {step}")
+            finally:
+                for key in held:
+                    try:
+                        io.key_up(key)
+                    except Exception:
+                        pass
+            print("ui actions completed", flush=True)
+            sys.exit(0)
         if args.ui_click or args.ui_tap:
             io = GameIO()
             io.focus(settle=0.1)
