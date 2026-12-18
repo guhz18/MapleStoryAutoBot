@@ -12,9 +12,9 @@ def map_legacy_action(action: Any, *, attack_hold: bool = True,
 
     The legacy policy has no facing component for attacks/skills.  The RL
     policy learns facing through the movement actions; this mapping is only a
-    warm-start label for the expert dataset.  Old buffer actions such as
-    pickup/drop/buff/potion are safety-layer responsibilities and mapping to
-    ``None`` keeps them out of the combat policy.
+    warm-start label for the expert dataset.  Old pickup actions are mapped
+    to the burst variant because the legacy controller picked up with a short
+    Z burst.  Other safety actions (drop/buff/potion/sit) map to ``None``.
     """
     kind = str(getattr(action, "kind", ""))
     direction = int(getattr(action, "direction", 0) or 0)
@@ -35,4 +35,6 @@ def map_legacy_action(action: Any, *, attack_hold: bool = True,
         return ACTION_INDEX["up"]
     if kind == "down":
         return ACTION_INDEX["down"]
+    if kind == "pickup":
+        return ACTION_INDEX["pickup_burst"]
     return None

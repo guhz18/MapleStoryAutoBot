@@ -176,7 +176,7 @@ git -C third_party\easymaple sparse-checkout set src/easymaple/detection assets
 - `bot\logs\`：管理员桥任务日志；
 - `bot\logs\chat_history.log`：每次实际调用 DeepSeek 的聊天文本记录（时间、玩家名、收到的消息、回复/错误状态）；`bot\logs\party_accepts.log`：自动接受组队的文本记录（时间、累计次数、点击坐标）。两个文件追加写入、不自动轮转，也不受截图上限影响；
 - `bot\captures\`：事件截图（启动、升级、换层失败、恢复/下降失败、测谎证据等）和可选的周期截图。周期间隔默认 0（仅事件）；`bot\captures` 内图片总大小超过上限（默认 256 MB）后，会从最早的图片开始自动删除，至少保留最新一张。
-- 可选 RL 训练数据/模型（`--rl-expert-dir`、`--rl-record-dir`、`--rl-policy`）默认保存到你指定的目录；仓库内的 `bot\rl_data` / `bot\rl_models` 和 `bot\keybinds.json` 已被忽略。大规模数据建议放在仓库外的大容量盘（本机使用 `E:\MapleStoryAutoBot-RL`，目录见该目录 README）。`summary_*.json` 含本轮击杀、HP 损失和安全打断信息。
+- 可选 RL 训练数据/模型（`--rl-expert-dir`、`--rl-record-dir`、`--rl-policy`）默认保存到你指定的目录；仓库内的 `bot\rl_data` / `bot\rl_models` 和 `bot\keybinds.json` 已被忽略，几十 MB 的日常训练直接放这里（目录说明见 `bot\rl_models\README.md`）。只有 GB 级数据集再移到仓库外的大容量盘。`summary_*.json` 含本轮击杀、HP 损失和安全打断信息。
 
 控制面板自己的异常栈写入 `bot\logs\dashboard.log`。它不会记录管理员桥 token；聊天设置日志不记录 API Key。
 

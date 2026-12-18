@@ -1,4 +1,4 @@
-"""Convert pre-safety-redesign expert episodes to the combat-only action set."""
+"""Convert earlier expert action layouts to the current RL pickup action set."""
 from __future__ import annotations
 
 import argparse
@@ -19,7 +19,7 @@ OLD_ACTION_NAMES = (
     "attack_hold", "attack_tap", "skill_x_hold", "skill_x_tap",
     "skill_c_hold", "skill_c_tap", "pickup",
 )
-OLD_TO_NEW = {
+ACTION_ALIASES = {
     "noop": "noop",
     "left": "left", "right": "right", "up": "up", "down": "down",
     "jump": "jump",
@@ -29,8 +29,17 @@ OLD_TO_NEW = {
     "skill_x_tap": "strong_attack_tap",
     "skill_c_hold": "group_attack_hold",
     "skill_c_tap": "group_attack_tap",
-    # drop/pickup are now safety-layer steps and are intentionally dropped.
-    "drop": None, "pickup": None,
+    # The post-safety-redesign data used the newer attack names.
+    "normal_attack_hold": "normal_attack_hold",
+    "normal_attack_tap": "normal_attack_tap",
+    "strong_attack_hold": "strong_attack_hold",
+    "strong_attack_tap": "strong_attack_tap",
+    "group_attack_hold": "group_attack_hold",
+    "group_attack_tap": "group_attack_tap",
+    # The legacy controller always sent a short Z burst.  The single-Z variant
+    # is seeded by BC augmentation / RL exploration, not by these labels.
+    "pickup": "pickup_burst",
+    "drop": None,
 }
 
 
@@ -50,7 +59,7 @@ def migrate(episode: Episode) -> tuple[Episode | None, int, int]:
         old_id = int(old_action)
         if old_id < 0 or old_id >= len(old_names):
             continue
-        new_name = OLD_TO_NEW.get(old_names[old_id])
+        new_name = ACTION_ALIASES.get(old_names[old_id])
         if new_name is None:
             continue
         kept.append(index)
@@ -71,7 +80,7 @@ def migrate(episode: Episode) -> tuple[Episode | None, int, int]:
         "action_names": list(ACTION_NAMES),
         "source": "expert-migrated",
         "original_action_names": list(old_names),
-        "migration": "pre-safety-redesign-v1",
+        "migration": "current-pickup-action-v2",
     })
     result = Episode(
         images=episode.images[np.asarray(kept, dtype=np.int64)],

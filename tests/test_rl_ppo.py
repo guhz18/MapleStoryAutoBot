@@ -153,6 +153,27 @@ def test_behavior_cloning_runs_on_a_tiny_dataset():
     assert report["history"][0]["train_loss"] > 0.0
 
 
+def test_behavior_cloning_can_seed_single_pickup_labels():
+    rng = np.random.default_rng(9)
+    count = 12
+    episode = Episode(
+        images=rng.integers(0, 256, size=(count, 36, 48, 3), dtype=np.uint8),
+        aux=np.zeros((count, 2 + N_ACTIONS), dtype=np.float32),
+        actions=np.full(count, ACTION_INDEX["pickup_burst"], dtype=np.int64),
+        rewards=np.zeros(count, dtype=np.float32),
+        dones=np.zeros(count, dtype=bool),
+        metadata={"source": "expert"},
+    )
+    model, report = train_behavior_cloning(
+        [episode],
+        config=BCConfig(epochs=1, batch_size=8, validation_split=0.0,
+                        threads=1, pickup_single_fraction=1.0),
+        log=lambda _message: None,
+    )
+    assert report["action_counts"].get(str(ACTION_INDEX["pickup"])) == count
+    assert report["pickup_single_fraction"] == 1.0
+
+
 def test_rl_session_records_completed_episode(tmp_path):
     import time as _time
     from bot.rl.config import DEFAULT_RL_CONFIG
@@ -225,3 +246,38 @@ def test_rl_face_direction_releases_held_keys_and_taps():
     session.face_direction(1)
     assert io.events == [("up", "left"), ("tap", "right")]
     assert controller.held_keys == set()
+
+
+def test_rl_session_accepts_occlusion_fallback_and_pickup_reward(tmp_path):
+    import time as _time
+    from bot.rl.config import DEFAULT_RL_CONFIG
+    from bot.rl.runtime import RlCombatSession
+
+    io = SimpleNamespace(
+        key_down=lambda key: None,
+        key_up=lambda key: None,
+        tap=lambda key, duration=0.0, settle=0.0: None,
+    )
+    model = SmallActorCritic()
+    checkpoint = save_checkpoint(tmp_path / "policy.pt", model, mode="balanced")
+    session = RlCombatSession(
+        policy_path=checkpoint, config=DEFAULT_RL_CONFIG, io=io,
+        mode="balanced", record_dir=None, deterministic=False,
+        threads=1, log=lambda _message: None,
+    )
+    frame = np.zeros((DEFAULT_RL_CONFIG.crop_height,
+                      DEFAULT_RL_CONFIG.crop_width, 3), dtype=np.uint8)
+    hidden = SimpleNamespace(player=None, hp=100, mp=100, exp=10.0,
+                             dot=(50.0, 25.0))
+    decision = session.choose_action(
+        frame, hidden, targets_in_range=0,
+        player_xy=(100.0, 200.0), player_visible=False)
+    assert decision is not None
+    session.begin_step(
+        SimpleNamespace(player=None, hp=100, mp=100, exp=10.0,
+                        dot=(50.0, 25.0)),
+        _time.time() + 0.1, pickups=2)
+    assert session.occluded_steps == 1
+    assert session.tracker.stats["pickups"] == 2
+    session.end_episode()
+    session.close()

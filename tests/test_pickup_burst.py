@@ -27,7 +27,7 @@ class _ProbeBot(LiveBot):
         self.next_pickup_at = 0.0
         self.logs = []
 
-    def release_ctrl(self):
+    def release_ctrl(self, **_kwargs):
         pass
 
     def log(self, message):

@@ -11,14 +11,17 @@ class ActionSpec:
     """A named low-level action.
 
     ``hold`` keys stay pressed until a later action releases them.  ``tap``
-    keys are a one-shot press.  The combat policy deliberately contains only
-    movement and the three attack types; potions, pickup, sitting, buffs,
-    lie-detector handling and floor changes belong to the safety layer.
+    keys are a one-shot press; ``taps`` repeats that press with ``tap_gap``
+    seconds between presses.  The combat policy outputs movement, attacks
+    and pickup (single and burst).  Potions, sitting, buffs, lie-detector
+    handling and floor changes remain safety-layer responsibilities.
     """
 
     name: str
     hold: tuple[str, ...] = ()
     tap: tuple[str, ...] = ()
+    taps: int = 1
+    tap_gap: float = 0.0
 
 
 # Action 0 is "noop".  Movement uses real held keys.  The three attack types
@@ -37,6 +40,8 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
     ActionSpec("strong_attack_tap", tap=("strong_attack",)),
     ActionSpec("group_attack_hold", hold=("group_attack",)),
     ActionSpec("group_attack_tap", tap=("group_attack",)),
+    ActionSpec("pickup", tap=("pickup",)),
+    ActionSpec("pickup_burst", tap=("pickup",), taps=6, tap_gap=0.075),
 )
 
 ACTION_NAMES = tuple(spec.name for spec in ACTION_SPECS)
@@ -67,7 +72,10 @@ class KeyController:
             self.io.key_down(key)
         self._held = target
         for key in spec.tap:
-            self.io.tap(key, self.tap_duration)
+            for index in range(max(1, int(spec.taps))):
+                self.io.tap(key, self.tap_duration)
+                if spec.tap_gap > 0.0 and index + 1 < max(1, int(spec.taps)):
+                    self._sleep(spec.tap_gap)
 
     def release_all(self) -> None:
         for key in sorted(self._held):

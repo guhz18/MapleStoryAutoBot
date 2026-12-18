@@ -8,7 +8,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from bot.rl.actions import N_ACTIONS
+from bot.rl.actions import ACTION_INDEX, N_ACTIONS
 from bot.rl.data import Episode
 from bot.rl.model import SmallActorCritic, aux_to_tensor, image_to_tensor
 
@@ -23,6 +23,7 @@ class BCConfig:
     threads: int = 4
     label_smoothing: float = 0.02
     entropy_coef: float = 0.002
+    pickup_single_fraction: float = 0.0
 
 
 def _stack_episodes(episodes: Sequence[Episode]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -30,7 +31,8 @@ def _stack_episodes(episodes: Sequence[Episode]) -> tuple[np.ndarray, np.ndarray
         raise ValueError("no episodes supplied for behavior cloning")
     images = np.concatenate([np.asarray(e.images, dtype=np.uint8) for e in episodes], axis=0)
     aux = np.concatenate([np.asarray(e.aux, dtype=np.float32) for e in episodes], axis=0)
-    actions = np.concatenate([np.asarray(e.actions, dtype=np.int64) for e in episodes], axis=0)
+    actions = np.concatenate(
+        [np.asarray(e.actions, dtype=np.int64) for e in episodes], axis=0)
     if not (images.shape[0] == aux.shape[0] == actions.shape[0]):
         raise ValueError("episode arrays have mismatched lengths")
     valid = (actions >= 0) & (actions < N_ACTIONS)
@@ -52,6 +54,17 @@ def train_behavior_cloning(episodes: Sequence[Episode], *,
     cfg = config or BCConfig()
     torch.set_num_threads(max(1, int(cfg.threads)))
     images, aux, actions = _stack_episodes(episodes)
+    if cfg.pickup_single_fraction > 0.0:
+        # Legacy pickup demonstrations always ended in a Z burst.  Both
+        # single-Z and burst are valid low-level pickup outputs, so seed the
+        # rarer single class from a deterministic fraction of the burst
+        # labels.  RL reward then decides which execution is preferable.
+        rng_aug = np.random.default_rng(cfg.seed + 17)
+        burst_mask = actions == ACTION_INDEX["pickup_burst"]
+        choose_single = rng_aug.random(len(actions)) < float(
+            cfg.pickup_single_fraction)
+        actions = actions.copy()
+        actions[burst_mask & choose_single] = ACTION_INDEX["pickup"]
     n, height, width, channels = images.shape
     if channels != 3:
         raise ValueError("behavior-cloning images must be RGB")
@@ -146,6 +159,7 @@ def train_behavior_cloning(episodes: Sequence[Episode], *,
         "val_examples": int(len(val_idx)),
         "action_counts": {str(i): int(c) for i, c in enumerate(class_counts) if c},
         "best_val_acc": float(best_val_acc),
+        "pickup_single_fraction": float(cfg.pickup_single_fraction),
         "history": history,
     }
     return model, report

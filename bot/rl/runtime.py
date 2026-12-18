@@ -71,7 +71,10 @@ class RlCombatSession:
             self.record_dir.mkdir(parents=True, exist_ok=True)
             self.recorder = RolloutRecorder(
                 self.record_dir,
-                max_steps=512,
+                # Keep a normal long live session in one trajectory chunk so
+                # PPO does not have to bootstrap at arbitrary file boundaries.
+                # Sessions much longer than this still flush in chunks.
+                max_steps=8192,
                 metadata={
                     "source": "rl",
                     "mode": self.mode,
@@ -97,6 +100,8 @@ class RlCombatSession:
         self.total_reward = 0.0
         self.last_reward = 0.0
         self.last_reward_parts: dict[str, float] = {}
+        self.occluded_steps = 0
+        self.total_action_steps = 0
         self._last_logged = 0
         self._closed = False
         self.started_at = time.time()
@@ -113,8 +118,18 @@ class RlCombatSession:
         return self.pending is not None
 
     def choose_action(self, frame: Any, obs: Any, *,
-                      targets_in_range: int = 0) -> RlDecision | None:
+                      targets_in_range: int = 0,
+                      player_xy: tuple[float, float] | None = None,
+                      player_visible: bool = True) -> RlDecision | None:
+        """Choose an action from the local view.
+
+        ``player_xy`` is a controller-localization fallback used when the
+        nameplate is temporarily occluded.  It only centers the crop; the
+        policy still chooses every action from the image.
+        """
         player = getattr(obs, "player", None)
+        if player is None:
+            player = player_xy
         if player is None:
             return None
         if self.pending is not None:
@@ -134,6 +149,9 @@ class RlCombatSession:
         action_id, logprob, value = self.model.act(
             image_tensor, aux_tensor, deterministic=self.deterministic)
         name = ACTION_NAMES[action_id]
+        self.total_action_steps += 1
+        if not player_visible:
+            self.occluded_steps += 1
         self.pending = {
             "image": local.image,
             "aux": local.aux,
@@ -146,13 +164,15 @@ class RlCombatSession:
             "exp": float(getattr(obs, "exp", 0.0)),
             "dot": getattr(obs, "dot", None),
             "targets_in_range": int(targets_in_range),
+            "occluded": not bool(player_visible),
             "chosen_at": time.time(),
         }
         self.prev_action = int(action_id)
         return RlDecision(action_id=int(action_id), name=name,
                           logprob=float(logprob), value=float(value))
 
-    def begin_step(self, obs: Any, now: float) -> float | None:
+    def begin_step(self, obs: Any, now: float, *,
+                   pickups: int = 0) -> float | None:
         """Close the pending RL transition with the current observation."""
         if self.pending is None:
             return None
@@ -177,6 +197,8 @@ class RlCombatSession:
             targets_in_range=pending["targets_in_range"],
             moved_distance=moved,
             now=float(now),
+            pickups=int(pickups),
+            occluded=bool(pending.get("occluded", False)),
         )
         self.completed = {
             "image": pending["image"],
@@ -209,13 +231,17 @@ class RlCombatSession:
             parts = self.last_reward_parts
             self.log_callback(
                 "RL %s steps=%d reward=%.3f parts(no_kill=%.3f clean=%.3f "
-                "engage=%.3f) kills=%d clean_kills=%d hp_lost=%.1f"
+                "engage=%.3f pickup=%.3f) kills=%d clean_kills=%d hp_lost=%.1f "
+                "pickups=%d pickup_attempts=%d occluded_pickup_attempts=%d"
                 % (self.mode, self.total_transitions, self.last_reward,
                    parts.get("no_kill_penalty", 0.0),
                    parts.get("clean_kill_bonus", 0.0),
                    parts.get("engage_bonus", 0.0),
+                   parts.get("pickup_bonus", 0.0),
                    stats["kills"], stats["clean_kills"],
-                   stats["hp_lost"])
+                   stats["hp_lost"], stats["pickups"],
+                   stats["pickup_attempts"],
+                   stats["occlusion_pickup_attempts"])
             )
 
     def continue_episode(self) -> None:
@@ -274,6 +300,8 @@ class RlCombatSession:
                 stats["kills"] * 60.0 / duration if duration > 0 else 0.0),
             "clean_kills_per_minute": (
                 stats["clean_kills"] * 60.0 / duration if duration > 0 else 0.0),
+            "pickups_per_minute": (
+                stats["pickups"] * 60.0 / duration if duration > 0 else 0.0),
         }
         summary = {
             "time": datetime.now().isoformat(timespec="seconds"),
@@ -289,6 +317,8 @@ class RlCombatSession:
             "deterministic": self.deterministic,
             "transitions": self.total_transitions,
             "episodes": self.episodes,
+            "occluded_steps": self.occluded_steps,
+            "total_action_steps": self.total_action_steps,
             "total_reward": self.total_reward,
             "started_at": datetime.fromtimestamp(self.started_at).isoformat(
                 timespec="seconds"),
@@ -315,9 +345,13 @@ class RlCombatSession:
                     self.log_callback(f"RL summary write failed: {type(exc).__name__}: {exc}")
         self.log_callback(
             "RL session closed: mode=%s transitions=%d episodes=%d total_reward=%.2f "
-            "kills=%d clean_kills=%d hp_lost=%.1f no_kill_penalty=%.2f"
+            "kills=%d clean_kills=%d hp_lost=%.1f no_kill_penalty=%.2f "
+            "pickups=%d pickup_attempts=%d occluded_steps=%d"
             % (self.mode, self.total_transitions, self.episodes, self.total_reward,
                self.tracker.stats["kills"], self.tracker.stats["clean_kills"],
                self.tracker.stats["hp_lost"],
-               self.tracker.stats["no_kill_penalty_total"])
+               self.tracker.stats["no_kill_penalty_total"],
+               self.tracker.stats["pickups"],
+               self.tracker.stats["pickup_attempts"],
+               self.occluded_steps)
         )

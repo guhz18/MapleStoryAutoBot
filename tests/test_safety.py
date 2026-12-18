@@ -13,16 +13,83 @@ def test_combat_action_space_excludes_safety_actions():
         "normal_attack_hold", "normal_attack_tap",
         "strong_attack_hold", "strong_attack_tap",
         "group_attack_hold", "group_attack_tap",
+        "pickup", "pickup_burst",
     }
-    for name in ("pickup", "drop", "drink_hp", "drink_mp", "sit", "stand",
+    for name in ("drop", "drink_hp", "drink_mp", "sit", "stand",
                  "buff_defense", "loot_sweep"):
         assert name not in ACTION_NAMES
 
 
-def test_safety_actions_include_potions_rest_pickup_and_evade():
+def test_safety_actions_include_potions_rest_and_evade_not_pickup():
     assert {
-        "drink_hp", "drink_mp", "sit", "stand", "wait", "evade", "pickup",
+        "drink_hp", "drink_mp", "sit", "stand", "wait", "evade",
     } <= run_bot.RL_LEGACY_SAFETY_ACTIONS
+    assert "pickup" not in run_bot.RL_LEGACY_SAFETY_ACTIONS
+
+
+def test_rl_mode_disables_legacy_pickup_heuristics():
+    bot = object.__new__(run_bot.LiveBot)
+    bot.args = SimpleNamespace(auto_pickup=True)
+    bot.rl_session = object()
+    obs = SimpleNamespace(player=(10.0, 20.0), hp=100)
+    action = SimpleNamespace(kind="patrol")
+    assert bot.loot_opportunity(obs, action, [], 10.0) is False
+    assert bot.loot_sweep_due(10.0, player_visible=True,
+                              region="third", hp=100) is False
+
+
+def test_rl_mode_disables_legacy_z_taps_even_from_traversal_helpers():
+    bot = object.__new__(run_bot.LiveBot)
+    events = []
+    bot.rl_session = object()
+    bot.io = SimpleNamespace(tap=lambda *args, **kwargs: events.append((args, kwargs)))
+    bot.tap_pickup(6)
+    assert events == []
+
+
+def test_rl_potion_safety_pauses_episode_without_ending_it():
+    events = []
+    session = SimpleNamespace(
+        pending=None,
+        release=lambda: events.append("release"),
+    )
+    bot = object.__new__(run_bot.LiveBot)
+    bot.rl_session = session
+    bot.rl_end_episode = lambda: events.append("end")
+    bot.prepare_rl_for_safety("drink_mp")
+    assert events == ["release"]
+    session.pending = object()
+    bot.prepare_rl_for_safety("drink_hp")
+    assert events == ["release", "end"]
+    bot.prepare_rl_for_safety("wait")
+    assert events == ["release", "end", "end"]
+
+
+def test_release_ctrl_can_release_legacy_keys_without_ending_rl():
+    events = []
+    bot = object.__new__(run_bot.LiveBot)
+    bot.release_ctrl_only = lambda: events.append("ctrl")
+    bot.release_skill = lambda: events.append("skill")
+    bot.rl_end_episode = lambda: events.append("end")
+    bot.release_ctrl(end_rl=False)
+    assert events == ["ctrl", "skill"]
+    bot.release_ctrl()
+    assert events == ["ctrl", "skill", "ctrl", "skill", "end"]
+
+
+def test_rl_occlusion_fallback_uses_recent_stable_player():
+    bot = object.__new__(run_bot.LiveBot)
+    bot.args = SimpleNamespace(rl_occlusion_grace=2.5)
+    bot.last_player_xy = (100.0, 200.0)
+    bot.last_player_at = 10.0
+    bot.last_player_dot = (50.0, 25.0)
+    hidden = SimpleNamespace(player=None, dot=(51.0, 25.0))
+    assert bot.rl_fallback_player(hidden, 11.0) == (100.0, 200.0)
+    assert bot.rl_fallback_player(hidden, 13.0) is None
+    moved = SimpleNamespace(player=None, dot=(60.0, 25.0))
+    assert bot.rl_fallback_player(moved, 11.0) is None
+    visible = SimpleNamespace(player=(1.0, 2.0), dot=(50.0, 25.0))
+    assert bot.rl_fallback_player(visible, 11.0) is None
 
 
 def test_rl_auto_face_target_selection():

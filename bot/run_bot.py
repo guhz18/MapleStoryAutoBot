@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import random
 import sys
@@ -59,8 +60,9 @@ FORCE_BLUE_DRY_FILE = ROOT / "bot" / "FORCE_BLUE_DRY"
 GROUND_REGIONS = ("ground_left", "ground_middle", "ground_right", "pipe_right")
 SAFE_REST_REGIONS = ("ground_left", "ground_middle", "ground_right")
 RL_LEGACY_SAFETY_ACTIONS = frozenset({
-    "drink_hp", "drink_mp", "sit", "stand", "wait", "evade", "pickup",
+    "drink_hp", "drink_mp", "sit", "stand", "wait", "evade",
 })
+RL_OCCLUSION_MAX_DOT_DELTA = 4.0
 DRY_REST_DESCENT_TIMEOUT = 20.0
 DRY_REST_COOLDOWN = 30.0
 
@@ -284,6 +286,11 @@ class LiveBot:
         self.buff_refreshes = 0
         self.rl_pause_reason = ""
         self.rl_auto_faces = 0
+        self.last_player_xy: tuple[float, float] | None = None
+        self.last_player_at = 0.0
+        self.last_player_dot: tuple[float, float] | None = None
+        self._rl_occlusion_log_at = 0.0
+        self.pickup_feedback = None
         self.next_loot_sweep_at = 0.0
         self.breaks = 0
         self.mouse_fidgets = 0
@@ -320,6 +327,11 @@ class LiveBot:
                 threads=int(getattr(args, "rl_threads", 2)),
                 log=self.log,
             )
+            from bot.rl.pickup_feedback import PickupFeedback
+            self.pickup_feedback = PickupFeedback(log=self.log)
+            if getattr(args, "auto_pickup", True):
+                self.log("RL mode: legacy Z pickup heuristics disabled; "
+                         "pickup is a model action")
             if getattr(args, "rl_expert_dir", None):
                 self.log("RL expert recording is disabled while --rl-policy is active")
         elif getattr(args, "rl_expert_dir", None):
@@ -406,6 +418,9 @@ class LiveBot:
     def loot_sweep_due(self, now: float, *, player_visible: bool, region: str | None,
                        hp: float) -> bool:
         """True when it is time for the periodic pickup pulse."""
+        if getattr(self, "rl_session", None) is not None:
+            # RL pickup decisions belong to the policy, never this timer.
+            return False
         if not self.args.auto_pickup or not player_visible:
             return False
         if self.dry_rest_mode or self.sitting or now < self.next_loot_sweep_at:
@@ -569,6 +584,25 @@ class LiveBot:
             return 1
         return 0
 
+    def rl_fallback_player(self, obs: Observation, now: float) -> tuple[float, float] | None:
+        """Return a short-lived last-known player center for an occluded frame."""
+        if getattr(obs, "player", None) is not None:
+            return None
+        if self.last_player_xy is None or self.last_player_dot is None:
+            return None
+        grace = float(getattr(self.args, "rl_occlusion_grace", 2.5))
+        if now - self.last_player_at > grace:
+            return None
+        dot = getattr(obs, "dot", None)
+        if dot is None:
+            return None
+        if math.hypot(
+            float(dot[0]) - float(self.last_player_dot[0]),
+            float(dot[1]) - float(self.last_player_dot[1]),
+        ) > RL_OCCLUSION_MAX_DOT_DELTA:
+            return None
+        return self.last_player_xy
+
     def write_status(self, obs: Observation, action: Action | None, same: list[dict],
                      shot: str = "", now: float | None = None) -> None:
         now = now or time.time()
@@ -632,6 +666,11 @@ class LiveBot:
                     rl.tracker.stats["no_kill_penalty_total"], 3),
                 "moved": round(rl.tracker.stats["moved"], 2),
                 "auto_faces": int(getattr(self, "rl_auto_faces", 0)),
+                "pickups": int(rl.tracker.stats["pickups"]),
+                "pickup_attempts": int(rl.tracker.stats["pickup_attempts"]),
+                "occlusion_pickup_attempts": int(
+                    rl.tracker.stats["occlusion_pickup_attempts"]),
+                "occluded_steps": int(getattr(rl, "occluded_steps", 0)),
             }
         text = json.dumps(payload, ensure_ascii=False, indent=2)
         tmp = STATUS_FILE.with_suffix(".json.tmp")
@@ -790,11 +829,12 @@ class LiveBot:
                 self.skill_held = None
                 self.last_attack_time = time.time()
 
-    def release_ctrl(self) -> None:
+    def release_ctrl(self, *, end_rl: bool = True) -> None:
         """Release all held attack keys (Ctrl and any held X/C)."""
         self.release_ctrl_only()
         self.release_skill()
-        self.rl_end_episode()
+        if end_rl:
+            self.rl_end_episode()
 
     def rl_end_episode(self) -> None:
         """End any active RL control segment and release its held keys."""
@@ -879,6 +919,10 @@ class LiveBot:
         immediate reach, which is exactly when the policy would otherwise be
         taking an approach or patrol step.
         """
+        if getattr(self, "rl_session", None) is not None:
+            # The legacy heuristic must not override or trigger pickups while
+            # an RL policy is active; pickup is an RL action now.
+            return False
         if not self.args.auto_pickup or now < self.next_pickup_at:
             return False
         if self.sitting or action.kind not in ("approach", "patrol"):
@@ -1385,6 +1429,11 @@ class LiveBot:
 
     def tap_pickup(self, taps: int) -> None:
         """Send a short series of Z taps and keep the pickup counters."""
+        if getattr(self, "rl_session", None) is not None:
+            # RL pickup is exclusively a policy action.  This guard also
+            # covers traversal helpers (A-frame descent, recovery, sweeps)
+            # that still exist for the legacy controller.
+            return
         for _ in range(max(0, int(taps))):
             self.io.tap("z", self.jitter(0.045, 0.20, lo=0.03),
                         self.jitter(0.075, 0.30, lo=0.045))
@@ -1567,21 +1616,21 @@ class LiveBot:
             self.release_skill()
             session.apply_current_action()
             return None
-        if getattr(self, "rl_session", None) is not None:
-            self.rl_end_episode()
+        self.prepare_rl_for_safety(kind)
         # Keep Ctrl held across a transient "nameplate not visible" frame so
         # auto-attack is not interrupted by a perception hiccup.  When holding
         # X/C, release only Ctrl for a skill step so the held skill can keep
         # auto-repeating between captures.
+        potion_keep = kind in ("drink_hp", "drink_mp")
         if self.sitting:
-            self.release_ctrl()
+            self.release_ctrl(end_rl=not potion_keep)
         elif kind in ("skill_x", "skill_c"):
             if self.args.hold_skills:
                 self.release_ctrl_only()
             else:
                 self.release_ctrl()
         elif kind not in ("attack", "wait"):
-            self.release_ctrl()
+            self.release_ctrl(end_rl=not potion_keep)
         if kind == "stop":
             return None
         if kind == "accept_party":
@@ -1833,6 +1882,25 @@ class LiveBot:
         time.sleep(0.15)
         return None
 
+    def prepare_rl_for_safety(self, kind: str) -> None:
+        """Pause RL for a quick potion, or end it for mode-changing safety.
+
+        Potions are transient HUD actions; the policy can keep the same
+        episode and resume combat afterwards.  Dry rest, waits, evasion,
+        picking up via the legacy path and other mode changes still finish
+        the episode.
+        """
+        session = getattr(self, "rl_session", None)
+        if session is None:
+            return
+        if kind in ("drink_hp", "drink_mp") and getattr(session, "pending", None) is None:
+            try:
+                session.release()
+            except Exception:
+                self.rl_end_episode()
+            return
+        self.rl_end_episode()
+
     # ------------------------------------------------------------------ main
     def run(self) -> int:
         self.io.focus(settle=0.2)
@@ -1925,9 +1993,16 @@ class LiveBot:
             self.last_exp = obs.exp
             if obs.hp < self.last_hp:
                 self.last_damage_time = now
+            if obs.player is not None:
+                self.last_player_xy = obs.player
+                self.last_player_at = now
+                self.last_player_dot = obs.dot
+            new_pickups = 0
+            if getattr(self, "pickup_feedback", None) is not None:
+                new_pickups = self.pickup_feedback.observe(img)
             if getattr(self, "rl_session", None) is not None:
                 try:
-                    self.rl_session.begin_step(obs, now)
+                    self.rl_session.begin_step(obs, now, pickups=new_pickups)
                 except Exception as exc:
                     self.log(f"RL transition update failed: {type(exc).__name__}: {exc}")
                     self.rl_end_episode()
@@ -2135,16 +2210,49 @@ class LiveBot:
                     self.rl_expert.record(img, obs, action)
                 except Exception as exc:
                     self.log(f"RL expert record failed: {type(exc).__name__}: {exc}")
-            if (model_decided and getattr(self, "rl_session", None) is not None
-                    and obs.player is not None and not self.sitting
-                    and not self.dry_rest_mode
-                    and action.kind not in RL_LEGACY_SAFETY_ACTIONS):
+            if obs.player is not None:
+                self.last_player_xy = obs.player
+                self.last_player_at = now
+                self.last_player_dot = obs.dot
+            rl_player_visible = obs.player is not None
+            rl_player_fallback = None
+            rl_session = getattr(self, "rl_session", None)
+            if not rl_player_visible and rl_session is not None:
+                rl_player_fallback = self.rl_fallback_player(obs, now)
+            rl_occluded = (
+                not rl_player_visible
+                and rl_player_fallback is not None
+                and model_decided
+                and action.kind == "wait"
+                and "nameplate" in str(action.reason)
+            )
+            rl_allowed = (
+                model_decided
+                and rl_session is not None
+                and not self.sitting
+                and not self.dry_rest_mode
+                and (
+                    (rl_player_visible
+                     and action.kind not in RL_LEGACY_SAFETY_ACTIONS)
+                    or rl_occluded
+                )
+            )
+            if rl_allowed:
+                if rl_occluded and now - self._rl_occlusion_log_at >= 5.0:
+                    self._rl_occlusion_log_at = now
+                    self.log(
+                        "RL occlusion fallback: nameplate hidden for %.1fs, "
+                        "using last player center"
+                        % (now - self.last_player_at)
+                    )
                 session = self.rl_session
                 try:
                     in_range = sum(
                         1 for m in same if m["dist"] <= self.model.attack_range)
                     decision = session.choose_action(
-                        img, obs, targets_in_range=in_range)
+                        img, obs, targets_in_range=in_range,
+                        player_xy=rl_player_fallback,
+                        player_visible=rl_player_visible)
                 except Exception as exc:
                     self.log(f"RL policy step failed: {type(exc).__name__}: {exc}")
                     self.rl_end_episode()
@@ -2278,6 +2386,9 @@ def parse_args() -> argparse.Namespace:
                     default=True,
                     help="turn the character toward the nearest in-range target "
                          "before RL attack actions (controller assist)")
+    ap.add_argument("--rl-occlusion-grace", type=float, default=2.5,
+                    help="seconds to reuse the last player location while the "
+                         "nameplate is transiently occluded (RL only)")
     ap.add_argument("--rl-threads", type=int, default=2,
                     help="PyTorch CPU threads for RL inference (default 2)")
     ap.add_argument("--seconds", type=float, default=0.0,
@@ -2351,6 +2462,10 @@ def parse_args() -> argparse.Namespace:
                     help="grayscale character nameplate template (create with tools/capture_nameplate.py)")
     ap.add_argument("--lie-popup-template", default=str(ROOT / "bot" / "lie_detector.png"),
                     help="lie-detector preparation dialog template image")
+    ap.add_argument("--ui-click", nargs=2, type=int, metavar=("X", "Y"),
+                    help="admin recovery helper: click a game-client point, then exit")
+    ap.add_argument("--ui-tap", action="append", default=[],
+                    help="admin recovery helper: tap a key before --ui-click, then exit")
     return ap.parse_args()
 
 
@@ -2557,8 +2672,19 @@ if __name__ == "__main__":
     _configure_redirected_stdio()
     bot = None
     try:
+        args = parse_args()
+        if args.ui_click or args.ui_tap:
+            io = GameIO()
+            io.focus(settle=0.1)
+            for key in args.ui_tap:
+                io.tap(key, 0.06, 0.2)
+            if args.ui_click:
+                io.click_client(int(args.ui_click[0]), int(args.ui_click[1]))
+                time.sleep(0.5)
+            print("ui recovery helper completed", flush=True)
+            sys.exit(0)
         try:
-            bot = LiveBot(parse_args())
+            bot = LiveBot(args)
         except (FileNotFoundError, RuntimeError) as exc:
             print(f"Startup failed: {exc}", file=sys.stderr)
             sys.exit(2)

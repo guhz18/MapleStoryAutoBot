@@ -32,6 +32,9 @@ def main() -> int:
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--label-smoothing", type=float, default=0.02)
     ap.add_argument("--entropy-coef", type=float, default=0.002)
+    ap.add_argument("--pickup-single-fraction", type=float, default=0.0,
+                    help="seed this fraction of legacy pickup-burst labels as "
+                         "single-Z pickups (e.g. 0.5)")
     args = ap.parse_args()
 
     torch.set_num_threads(max(1, args.threads))
@@ -56,6 +59,7 @@ def main() -> int:
             threads=args.threads,
             label_smoothing=args.label_smoothing,
             entropy_coef=args.entropy_coef,
+            pickup_single_fraction=float(args.pickup_single_fraction),
         ),
     )
     first = episodes[0]

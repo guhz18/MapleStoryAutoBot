@@ -115,6 +115,7 @@ class RolloutRecorder:
         self.directory = Path(directory)
         self.max_steps = int(max_steps)
         self.metadata = dict(metadata or {})
+        self.directory.mkdir(parents=True, exist_ok=True)
         self._next_index = 1
         while (self.directory / f"episode_{self._next_index:06d}.npz").exists():
             self._next_index += 1

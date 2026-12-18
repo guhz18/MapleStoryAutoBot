@@ -19,7 +19,7 @@ class RlExpertRecorder:
                  attack_hold: bool = True,
                  hold_skills: bool = True,
                  log: Callable[[str], None] = print,
-                 max_steps: int = 4096):
+                 max_steps: int = 1024):
         self.directory = Path(directory)
         self.config = config
         self.attack_hold = bool(attack_hold)

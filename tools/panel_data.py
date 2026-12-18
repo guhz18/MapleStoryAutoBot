@@ -421,6 +421,8 @@ _RL_ACTION_LABELS = {
     "strong_attack_tap": "强攻单击",
     "group_attack_hold": "群攻持续",
     "group_attack_tap": "群攻单击",
+    "pickup": "拾取 Z",
+    "pickup_burst": "连续拾取",
 }
 
 _FLOOR_LABELS = {

@@ -141,7 +141,7 @@ def test_loot_sweep_action_walks_platform_and_schedules(monkeypatch):
     calls = []
     bot = object.__new__(run_bot.LiveBot)
     bot.sitting = False
-    bot.release_ctrl = lambda: None
+    bot.release_ctrl = lambda **_kwargs: None
     bot.jitter = lambda *args, **kwargs: 0.0
     bot.logs = []
     bot.log = bot.logs.append

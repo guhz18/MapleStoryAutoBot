@@ -24,6 +24,8 @@ class RewardWeights:
     clean_engage_bonus: float
     clean_kill_bonus: float
     move_cost: float
+    pickup_bonus: float
+    occlusion_pickup_bonus: float
 
 
 MODE_DODGE = "dodge"
@@ -49,19 +51,19 @@ MODE_LABELS = {
 MODE_WEIGHTS = {
     MODE_DODGE: RewardWeights(
         hp_loss=1.8, exp_gain=2.0, time=0.04, level_up=25.0, death=150.0,
-        no_kill_grace=7.0, no_kill_rate=0.035, no_kill_accel=0.0012,
+        no_kill_grace=7.0, no_kill_rate=0.00175, no_kill_accel=0.00006,
         engage_bonus=0.002, clean_engage_bonus=0.007, clean_kill_bonus=3.5,
-        move_cost=0.006),
+        move_cost=0.006, pickup_bonus=0.25, occlusion_pickup_bonus=0.15),
     MODE_BERSERK: RewardWeights(
         hp_loss=0.10, exp_gain=3.5, time=0.12, level_up=40.0, death=60.0,
-        no_kill_grace=6.0, no_kill_rate=0.04, no_kill_accel=0.0012,
+        no_kill_grace=6.0, no_kill_rate=0.002, no_kill_accel=0.00006,
         engage_bonus=0.002, clean_engage_bonus=0.0, clean_kill_bonus=1.0,
-        move_cost=0.010),
+        move_cost=0.010, pickup_bonus=0.20, occlusion_pickup_bonus=0.10),
     MODE_BALANCED: RewardWeights(
         hp_loss=0.8, exp_gain=2.5, time=0.05, level_up=30.0, death=100.0,
-        no_kill_grace=7.0, no_kill_rate=0.03, no_kill_accel=0.001,
+        no_kill_grace=7.0, no_kill_rate=0.0015, no_kill_accel=0.00005,
         engage_bonus=0.002, clean_engage_bonus=0.005, clean_kill_bonus=2.5,
-        move_cost=0.008),
+        move_cost=0.008, pickup_bonus=0.25, occlusion_pickup_bonus=0.15),
 }
 
 
@@ -149,13 +151,17 @@ class RewardTracker:
             "no_kill_penalty_total": 0.0,
             "moved": 0.0,
             "route_cost_total": 0.0,
+            "pickups": 0,
+            "pickup_attempts": 0,
+            "occlusion_pickup_attempts": 0,
         }
         self.last_breakdown: dict[str, float] = {}
 
     def step(self, prev: object, curr: object, dt: float, *,
              action_name: str = "", targets_in_range: int = 0,
              moved_distance: float = 0.0,
-             now: float | None = None) -> float:
+             now: float | None = None, pickups: int = 0,
+             occluded: bool = False) -> float:
         w = self.weights
         dt = max(0.0, float(dt))
         base, exp_gain, level_up, hp_loss = _base_terms(prev, curr, w, dt)
@@ -207,21 +213,32 @@ class RewardTracker:
 
         moved = max(0.0, float(moved_distance))
         route_cost = w.move_cost * moved
+        pickup_count = max(0, int(pickups))
+        pickup_bonus = w.pickup_bonus * pickup_count
+        occlusion_pickup_bonus = 0.0
+        if occluded and str(action_name).startswith("pickup"):
+            occlusion_pickup_bonus = w.occlusion_pickup_bonus
+            self.stats["occlusion_pickup_attempts"] += 1
 
         reward = (
             base - no_kill_penalty + clean_kill_bonus + engage_bonus
-            - route_cost
+            - route_cost + pickup_bonus + occlusion_pickup_bonus
         )
         self.stats["steps"] += 1
         self.stats["no_kill_penalty_total"] += no_kill_penalty
         self.stats["moved"] += moved
         self.stats["route_cost_total"] += route_cost
+        self.stats["pickups"] += pickup_count
+        if str(action_name).startswith("pickup"):
+            self.stats["pickup_attempts"] += 1
         self.last_breakdown = {
             "base": float(base),
             "no_kill_penalty": float(no_kill_penalty),
             "clean_kill_bonus": float(clean_kill_bonus),
             "engage_bonus": float(engage_bonus),
             "route_cost": float(route_cost),
+            "pickup_bonus": float(pickup_bonus),
+            "occlusion_pickup_bonus": float(occlusion_pickup_bonus),
             "hp_loss": float(hp_loss),
             "exp_gain": float(exp_gain),
             "overdue": float(max(0.0, self.since_progress - w.no_kill_grace)),

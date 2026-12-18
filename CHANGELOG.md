@@ -4,11 +4,12 @@
 
 ### Added
 
-- Combat-only RL policy action space: movement (`left/right/up/down/jump`) and
-  three attack categories (normal/strong/group, each with hold and tap
-  variants). Potions, sitting, pickup, drop, lie-detector handling and all
-  buffs are now explicitly safety/supervisor-layer work and are not model
-  outputs.
+- RL policy action space: movement (`left/right/up/down/jump`), three attack
+  categories (normal/strong/group, each with hold and tap variants), and
+  pickup (`pickup` single Z, `pickup_burst` repeated Z). Potions, sitting,
+  drop, lie-detector handling and all buffs remain safety/supervisor work;
+  pickup is a policy output, and the legacy pickup heuristics/sweeps/Z-tap
+  traversal helpers are disabled whenever an RL policy is active.
 - Multi-buff scheduler with independent per-buff keys and periods, plus a
   control-room “键位设置” dialog for every combat/safety output key
   (movement, jump, attacks, HP/MP potions, pickup, sit and multiple buffs).
@@ -16,11 +17,13 @@
   them live and releases old held keys before switching. The old numeric
   `defense_buff_interval` tuning field/CLI flag is retired in favor of the
   buff list.
-- Explicit RL combat-mode safety: entering dry-potion bottom rest ends the
-  RL episode and releases keys; potion logic and lie-detector detection
-  likewise suspend combat, and the old controller resumes RL only after the
-  safety state ends. Buffs are scheduled independently and do not end the
-  episode.
+- Explicit RL combat-mode safety: entering dry-potion bottom rest or the lie
+  detector ends the RL episode and releases keys; ordinary HP/MP potions
+  release the RL keys for the potion step and continue the same episode when
+  no transition is pending. Buffs are scheduled independently and do not end
+  the episode. The last known player center is reused briefly when the
+  nameplate is occluded, so the policy can keep acting during damage-number
+  or monster occlusion instead of the legacy wait.
 - Added the key-binding/safety tests and archived the pre-redesign datasets
   and models. Updated the RL documentation for the combat-only action space.
 - Redirected controller stdout/stderr now use UTF-8 so Chinese buff names and
@@ -28,15 +31,29 @@
 - Optional RL controller assist to face the nearest in-range target before
   attack actions (group attacks pick the side with more targets); enabled by
   default for RL, disable with `--no-rl-auto-face`.
+- Pickup reward/statistics from the game's item/coin system messages via the
+  Windows OCR bridge. The OCR never selects or blocks an action; it only
+  increments pickup reward. `pickup_bonus` and an occlusion-pickup shaping
+  term were added, and behavior cloning can seed single-Z labels from a
+  fraction of legacy burst-pickup demonstrations.
+- Expert migration now preserves legacy pickup labels as `pickup_burst`, and
+  the RL recorder creates missing output directories. Long live rollouts use
+  an 8192-step chunk instead of truncating GAE at every 512-step file, and
+  `--ui-click` / `--ui-tap` provide an elevated, one-shot admin helper for
+  dismissing an observed modal dialog.
 
 ### Changed
 
 - Existing tuning and local-combat behavior remain the default when RL is
   disabled; the legacy defense-buff schedule is preserved by the default
   buff row (`1` every 240 seconds).
-- Training data, models and configuration backups can be stored outside the
-  repository on an external drive; this setup uses an organized
-  `E:\MapleStoryAutoBot-RL` directory.
+- Small RL datasets, models, reports and configuration backups now live under
+  the ignored project directories `bot/rl_data` and `bot/rl_models`; only
+  genuinely GB-scale datasets should be moved to an external drive.
+- After a 30-minute audit showed the no-kill shaping accounted for almost all
+  reward and produced PPO value loss 448, its rate/accel coefficients were
+  scaled to 1/20 across all modes; the same-sized follow-up rollout produced
+  value loss 1.93 while retaining anti-kite pressure.
 
 ## 0.1.0 - 2026-12-16
 

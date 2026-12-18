@@ -58,12 +58,12 @@ def test_action_map_is_stable():
         "normal_attack_hold", "normal_attack_tap",
         "strong_attack_hold", "strong_attack_tap",
         "group_attack_hold", "group_attack_tap",
+        "pickup", "pickup_burst",
     }
-    # Potions, pickup, drop, sitting and buffs belong to the safety layer.
+    # Potions, drop, sitting and buffs still belong to the safety layer.
     assert "drop" not in ACTION_NAMES
-    assert "pickup" not in ACTION_NAMES
     assert "drink_hp" not in ACTION_NAMES
-    assert len(ACTION_NAMES) == 12
+    assert len(ACTION_NAMES) == 14
 
 
 def test_legacy_action_mapping():
@@ -80,7 +80,8 @@ def test_legacy_action_mapping():
     assert map_legacy_action(ns(kind="evade", direction=1)) == ACTION_INDEX["right"]
     assert map_legacy_action(ns(kind="jump", direction=0)) == ACTION_INDEX["jump"]
     assert map_legacy_action(ns(kind="drop_down", direction=0)) is None
-    assert map_legacy_action(ns(kind="pickup", direction=0)) is None
+    assert map_legacy_action(ns(kind="pickup", direction=0)) == (
+        ACTION_INDEX["pickup_burst"])
     assert map_legacy_action(ns(kind="drink_hp", direction=0)) is None
 
 
@@ -123,6 +124,19 @@ def test_key_controller_taps_attacks_and_jump():
         ("tap", "strong_attack", 0.06),
         ("tap", "group_attack", 0.06),
     ]
+    assert controller.held_keys == set()
+
+
+def test_key_controller_emits_single_and_burst_pickup():
+    io = _FakeIO()
+    sleeps = []
+    controller = KeyController(io, sleep=sleeps.append)
+    controller.apply(ACTION_INDEX["pickup"])
+    controller.apply(ACTION_INDEX["pickup_burst"])
+    assert io.events == [
+        ("tap", "pickup", 0.06),
+    ] + [("tap", "pickup", 0.06)] * 6
+    assert sleeps == [0.075] * 5
     assert controller.held_keys == set()
 
 
@@ -260,6 +274,25 @@ def test_reward_tracker_incentivizes_clean_attacks_in_range():
     assert far.last_breakdown["engage_bonus"] == 0.0
 
 
+def test_reward_tracker_pays_pickup_bonus_and_records_attempts():
+    tracker = RewardTracker(MODE_BALANCED)
+    before = SimpleNamespace(hp=100, mp=100, exp=10.0)
+    tracker.step(before, before, 0.1, action_name="pickup_burst",
+                 pickups=2)
+    assert tracker.last_breakdown["pickup_bonus"] == pytest.approx(0.5)
+    assert tracker.stats["pickups"] == 2
+    assert tracker.stats["pickup_attempts"] == 1
+
+
+def test_reward_tracker_rewards_pickup_attempt_while_occluded():
+    tracker = RewardTracker(MODE_BALANCED)
+    before = SimpleNamespace(hp=100, mp=100, exp=10.0)
+    tracker.step(before, before, 0.1, action_name="pickup_burst",
+                 pickups=0, occluded=True)
+    assert tracker.last_breakdown["occlusion_pickup_bonus"] == pytest.approx(0.15)
+    assert tracker.stats["occlusion_pickup_attempts"] == 1
+
+
 def test_reward_tracker_charges_route_cost():
     tracker = RewardTracker(MODE_DODGE)
     before = SimpleNamespace(hp=100, mp=100, exp=10.0)
@@ -275,7 +308,7 @@ def test_reward_tracker_counts_wall_time_across_safety_gaps():
     assert tracker.last_breakdown["no_kill_penalty"] == 0.0
     tracker.step(idle, idle, 0.1, now=115.0)
     penalty = tracker.last_breakdown["no_kill_penalty"]
-    assert penalty > 0.03
+    assert penalty > 0.001
     tracker.step(idle, idle, 0.1, now=115.1)
     assert tracker.last_breakdown["no_kill_penalty"] > penalty
 
@@ -328,6 +361,13 @@ def test_rollout_recorder_flushes_numbered_chunks(tmp_path):
     assert loaded_second.dones.tolist() == [False]
 
 
+def test_rollout_recorder_creates_missing_output_directory(tmp_path):
+    target = tmp_path / "new" / "expert"
+    recorder = RolloutRecorder(target, max_steps=2)
+    assert target.is_dir()
+    assert recorder.pending == 0
+
+
 def test_expert_recorder_writes_local_crops_and_labels(tmp_path):
     config = RlConfig(crop_width=100, crop_height=80,
                       input_width=10, input_height=8, player_y_offset=0)
@@ -351,3 +391,31 @@ def test_expert_recorder_writes_local_crops_and_labels(tmp_path):
         ACTION_INDEX["normal_attack_hold"], ACTION_INDEX["right"]]
     assert episode.metadata["source"] == "expert"
     assert episode.aux.shape == (2, 2 + len(ACTION_NAMES))
+
+
+def test_expert_migration_keeps_pickup_but_drops_drop():
+    from scripts.rl_migrate_expert import migrate as migrate_expert
+
+    old_names = (
+        "noop", "left", "right", "up", "down", "jump", "drop",
+        "attack_hold", "attack_tap", "skill_x_hold", "skill_x_tap",
+        "skill_c_hold", "skill_c_tap", "pickup",
+    )
+    images = np.zeros((2, 72, 96, 3), dtype=np.uint8)
+    aux = np.zeros((2, 2 + len(old_names)), dtype=np.float32)
+    aux[:, 0] = 0.8
+    aux[:, 1] = 0.4
+    episode = Episode(
+        images=images, aux=aux,
+        actions=np.array([6, 13], dtype=np.int64),
+        rewards=np.zeros(2, dtype=np.float32),
+        dones=np.array([False, True], dtype=bool),
+        metadata={"action_names": list(old_names), "source": "expert"},
+    )
+    converted, kept, skipped = migrate_expert(episode)
+    assert converted is not None
+    assert kept == 1 and skipped == 1
+    assert converted.actions.tolist() == [ACTION_INDEX["pickup_burst"]]
+    assert converted.aux.shape == (1, 2 + len(ACTION_NAMES))
+    assert converted.aux[0, 2 + ACTION_INDEX["noop"]] == 1.0
+    assert converted.metadata["original_action_names"] == list(old_names)
