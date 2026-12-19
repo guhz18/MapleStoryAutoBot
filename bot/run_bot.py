@@ -95,6 +95,17 @@ LOOT_SWEEP_AIR_BURST = 6
 LOOT_SWEEP_FINISH_BURST = 8
 GROUND_ROPE_X = 109.0
 GROUND_ROPE_TOL = 0.70
+
+
+def on_ground_rope(dot) -> bool:
+    """True when the minimap dot is a character hanging on the x=109 rope.
+
+    The third-floor hunting band (167.5..179.5) also overlaps the top of this
+    rope.  Without this check a policy could pick 120 seconds of pickup
+    actions while the character never actually left the rope.
+    """
+    x, y = dot
+    return abs(x - GROUND_ROPE_X) <= 1.0 and 175.5 <= y < 191.5
 PLATFORM_SWEEP_BOUNDS = {
     # Minimap x at the actual platform ends (with a small safety margin).
     "second": (64.0, 145.0),
@@ -1418,6 +1429,35 @@ class LiveBot:
             return self.descend_from_top()
         return classify_hunting_floor(obs.dot[1]) is not None
 
+    def rescue_from_ground_rope(self, max_attempts: int = 3) -> bool:
+        """Climb the x=109 ground rope until the character stands on a floor.
+
+        This is separate from the ground recovery because the minimap y band
+        for the third floor overlaps the rope top: a dot at (109, 179) is
+        hanging, not standing.  The policy can otherwise spend its whole
+        rollout choosing pickup while never moving.
+        """
+        self.release_ctrl()
+        self.log("recovery: climbing the ground rope to a supported floor")
+        for _ in range(max_attempts):
+            d = self.read_dot()
+            if not on_ground_rope(d):
+                return classify_hunting_floor(d[1]) is not None
+            self.io.key_down("up")
+            try:
+                t0 = time.time()
+                while time.time() - t0 < 2.5:
+                    time.sleep(0.06)
+                    d = self.read_dot()
+                    if d[1] <= 175.2 or not on_ground_rope(d):
+                        break
+            finally:
+                self.io.key_up("up")
+            time.sleep(0.25)
+        d = self.read_dot()
+        self.sitting = False
+        return not on_ground_rope(d) and classify_hunting_floor(d[1]) is not None
+
     def recover_from_ground(self, max_attempts: int = 12) -> bool:
         """Bring the character from any of the three ground steps back to the third floor."""
         self.release_ctrl()
@@ -1427,6 +1467,10 @@ class LiveBot:
             # never be mistaken for the ground-middle step.
             d, stable = self.stable_dot()
             y = d[1]
+            if on_ground_rope(d):
+                if self.rescue_from_ground_rope():
+                    return True
+                continue
             if 145.0 <= y <= 155.0:
                 time.sleep(0.3)
                 self.sitting = False
@@ -1437,28 +1481,6 @@ class LiveBot:
                 self.sitting = False
                 self.log(f"recovery complete at {tuple(round(v, 2) for v in d)}")
                 return True
-            if (abs(d[0] - GROUND_ROPE_X) <= 1.0
-                    and 156.5 <= y < 191.5):
-                # The minimap y band alone cannot distinguish a hanging
-                # character from a ground step.  The screenshot at
-                # (109,185.5) showed the character on the rope while the old
-                # recovery held Right forever.  Climb the rope until it
-                # reaches a supported huntable floor.
-                self.log(f"recovery[{attempt}]: hanging on the ground rope at "
-                         f"{tuple(round(v, 2) for v in d)}; climbing up")
-                self.io.key_down("up")
-                try:
-                    t0 = time.time()
-                    while time.time() - t0 < 2.5:
-                        time.sleep(0.06)
-                        d = self.read_dot()
-                        if d[1] <= 180.5:
-                            break
-                finally:
-                    self.io.key_up("up")
-                time.sleep(0.25)
-                self.sitting = False
-                continue
             if not (184.0 <= y <= 204.5):
                 time.sleep(0.2)
                 continue
@@ -2290,6 +2312,12 @@ class LiveBot:
             except Exception as exc:
                 self.log(f"startup settle failed: {type(exc).__name__}: {exc}")
                 initial_region = None
+        if on_ground_rope(obs.dot):
+            self.log(f"startup: hanging on the ground rope at {obs.dot}; climbing")
+            if self.rescue_from_ground_rope():
+                img, obs = self.observe()
+                self.last_obs = obs
+                initial_region = classify_region(obs.dot)
         if initial_region in ("ground_left", "ground_middle", "ground_right", "pipe_right"):
             if self.recover_from_ground():
                 img, obs = self.observe()
@@ -2395,6 +2423,14 @@ class LiveBot:
                     self.rl_end_episode()
 
             region = classify_region(obs.dot)
+            if on_ground_rope(obs.dot) and not self.dry_rest_mode:
+                self.log(f"hanging on the ground rope at {obs.dot}; "
+                         "climbing instead of letting the policy idle")
+                if self.rescue_from_ground_rope():
+                    img, obs = self.observe()
+                    self.last_obs = obs
+                    region = classify_region(obs.dot)
+                    continue
             dry = self.potions_are_dry()
             if self.dry_rest_mode:
                 if self.dry_rest_complete(obs) and not self.sitting:

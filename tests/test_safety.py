@@ -33,6 +33,14 @@ def test_safety_actions_include_potions_rest_and_evade_not_pickup():
     assert "pickup" not in run_bot.RL_LEGACY_SAFETY_ACTIONS
 
 
+def test_ground_rope_cling_is_distinguished_from_the_third_floor():
+    assert run_bot.on_ground_rope((109.04, 179.19)) is True
+    assert run_bot.on_ground_rope((109.0, 185.5)) is True
+    assert run_bot.on_ground_rope((113.5, 173.0)) is False
+    assert run_bot.on_ground_rope((109.0, 195.5)) is False
+    assert run_bot.classify_hunting_floor(179.19) == "third"
+
+
 def test_rl_mode_disables_legacy_pickup_heuristics():
     bot = object.__new__(run_bot.LiveBot)
     bot.args = SimpleNamespace(auto_pickup=True)

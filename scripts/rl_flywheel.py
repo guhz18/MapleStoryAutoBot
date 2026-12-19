@@ -208,7 +208,85 @@ def _quality_reasons(metrics: dict | None, report: dict | None,
     if (floor_failures > args.quality_max_floor_switch_failures
             and not floor_recoveries):
         reasons.append(f"floor_switch_failures={floor_failures}")
+    abnormal_stops = events.get("abnormal_stops") or []
+    if abnormal_stops:
+        reasons.append("abnormal live stop: " + "; ".join(map(str, abnormal_stops[:3])))
     return reasons
+
+
+def _completed_policy_lineage(state: dict) -> list[str]:
+    """Return completed checkpoint paths in chronological order."""
+    lineage: list[str] = []
+    for entry in state.get("history", []):
+        if entry.get("status") != "completed":
+            continue
+        raw = entry.get("output")
+        if not raw:
+            continue
+        path = Path(str(raw))
+        if not path.is_absolute():
+            path = ROOT / path
+        if not path.is_file():
+            continue
+        text = str(path)
+        if text not in lineage:
+            lineage.append(text)
+    return lineage
+
+
+def _rollback_policy(state: dict, log: WheelLog, reason: str) -> bool:
+    """Roll back to an earlier accepted policy instead of stopping.
+
+    A quality-gate rejection is recoverable: the checkpoint that caused the
+    rejected cycle is kept in the history, but the next rollout should use the
+    last policy that actually produced a healthy cycle.  Repeated failures
+    walk further back through the accepted lineage; a true stop only happens
+    when no earlier accepted policy exists.
+    """
+    current = str(state.get("current_policy") or "")
+    lineage = _completed_policy_lineage(state)
+    if not lineage:
+        return False
+    if current in lineage:
+        candidates = lineage[:lineage.index(current)]
+    else:
+        candidates = lineage
+    candidate = None
+    for path in reversed(candidates):
+        if path != current and Path(path).is_file():
+            candidate = path
+            break
+    if candidate is None:
+        # Every accepted policy has been tried.  Rather than stop the wheel on
+        # a recoverable quality failure, fall back to the initial warm-start
+        # checkpoint (or, if it is the only file left, reset the failure
+        # counter and keep exploring from the current policy).
+        initial = str(state.get("initial_policy") or "")
+        if initial and initial != current and Path(initial).is_file():
+            candidate = initial
+        else:
+            for path in reversed(lineage):
+                if Path(path).is_file() and path != current:
+                    candidate = path
+                    break
+        if candidate is None and current and Path(current).is_file():
+            candidate = current
+    if candidate is None:
+        return False
+    state["current_policy"] = candidate
+    state["consecutive_failures"] = 0
+    state["status"] = "retry_wait"
+    state["last_error"] = (
+        f"policy rollback ({reason}): {Path(current).name} -> "
+        f"{Path(candidate).name}")
+    state.setdefault("rollbacks", []).append({
+        "at": now_text(),
+        "reason": reason,
+        "from": current,
+        "to": candidate,
+    })
+    log(state["last_error"])
+    return True
 
 
 def _scan_live_log(log_path: Path | None) -> dict:
@@ -228,6 +306,7 @@ def _scan_live_log(log_path: Path | None) -> dict:
         "r2_climb_failures": 0,
         "left_supported_floor": 0,
         "level_ups": 0,
+        "abnormal_stops": [],
     }
     if log_path is None:
         return result
@@ -251,6 +330,14 @@ def _scan_live_log(log_path: Path | None) -> dict:
         "stop requested: F9" in text
         or "stop requested: STOP file" in text
     )
+    for line in text.splitlines():
+        if "live bot stopped:" not in line:
+            continue
+        reason = line.split("live bot stopped:", 1)[1].strip()
+        if reason and reason not in (
+                "duration reached", "STOP file", "F9", "lie detector"):
+            if reason not in result["abnormal_stops"]:
+                result["abnormal_stops"].append(reason)
     critical = (
         "非法程序", "封闭账号", "使用测谎仪后", "account warning",
         "ACCOUNT WARNING", "lie detector failed", "lie detector unresolved",
@@ -478,8 +565,11 @@ def main() -> int:
             "cycles_completed": 0,
             "consecutive_failures": 0,
             "current_policy": str(Path(args.policy)),
+            "initial_policy": str(Path(args.policy)),
             "history": [],
         }
+    elif args.policy and not state.get("initial_policy"):
+        state["initial_policy"] = str(Path(args.policy))
     state.setdefault("history", [])
     state.setdefault("cycle", 0)
     state.setdefault("cycles_completed", 0)
@@ -595,10 +685,13 @@ def main() -> int:
                 state["last_metrics"] = metrics
                 state["last_ppo"] = report
                 log(state["last_error"])
-                if int(state["consecutive_failures"]) >= args.max_consecutive_failures:
+                if (int(state["consecutive_failures"]) >= args.max_consecutive_failures
+                        and not _rollback_policy(
+                            state, log, "repeated live-run failures")):
                     state["status"] = "needs_review"
                     write_json(state_path, _state_payload(state))
-                    log(f"consecutive failures reached {args.max_consecutive_failures}; stopping for review")
+                    log(f"consecutive failures reached {args.max_consecutive_failures} "
+                        "with no earlier accepted policy; stopping for review")
                     break
                 log("repairing character position before retry")
                 _recover_character(log, state, state_path, args.poll_seconds)
@@ -647,10 +740,13 @@ def main() -> int:
                     "reasons": quality_reasons,
                 })
                 log(state["last_error"])
-                if int(state["consecutive_failures"]) >= args.max_consecutive_failures:
+                if (int(state["consecutive_failures"]) >= args.max_consecutive_failures
+                        and not _rollback_policy(
+                            state, log, "repeated quality-gate failures")):
                     state["status"] = "needs_review"
                     write_json(state_path, _state_payload(state))
-                    log(f"consecutive failures reached {args.max_consecutive_failures}; stopping for review")
+                    log(f"consecutive failures reached {args.max_consecutive_failures} "
+                        "with no earlier accepted policy; stopping for review")
                     break
                 log("quality gate rejected the new checkpoint; repairing position before retry")
                 _recover_character(log, state, state_path, args.poll_seconds)

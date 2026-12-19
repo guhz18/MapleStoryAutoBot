@@ -65,6 +65,66 @@ def test_scan_live_log_clears_critical_after_handled_lie_recovery(tmp_path):
     assert len(result["warning_lines"]) >= 1
 
 
+def test_scan_live_log_flags_stationary_stop_as_abnormal(tmp_path):
+    module = _load_module()
+    log = tmp_path / "live.log"
+    log.write_text(
+        "live bot stopped: stationary recovery failed\n"
+        "live bot stopped: duration reached\n"
+        "live bot stopped: STOP file\n",
+        encoding="utf-8",
+    )
+    result = module._scan_live_log(log)
+    assert result["abnormal_stops"] == ["stationary recovery failed"]
+
+
+def test_quality_gate_rejects_abnormal_live_stop():
+    module = _load_module()
+    args = type("Args", (), {
+        "quality_max_value_loss": 50.0,
+        "quality_min_mean_reward": -0.75,
+        "quality_max_no_kill_penalty": 800.0,
+        "quality_min_transitions": 500,
+        "quality_min_progress": 3,
+        "quality_max_floor_switch_failures": 1,
+    })()
+    metrics = {
+        "no_kill_penalty_total": 1.0,
+        "transitions": 608,
+        "progress_events": 3,
+    }
+    report = {"value_loss": 1.0, "mean_reward": -0.2}
+    events = {"abnormal_stops": ["stationary recovery failed"]}
+    reasons = module._quality_reasons(metrics, report, events, args)
+    assert any("abnormal live stop" in reason for reason in reasons)
+
+
+def test_rollback_policy_walks_back_through_completed_checkpoints(tmp_path):
+    module = _load_module()
+    paths = []
+    for index in range(3):
+        path = tmp_path / f"policy_{index}.pt"
+        path.write_bytes(b"policy")
+        paths.append(str(path))
+    state = {
+        "current_policy": paths[2],
+        "consecutive_failures": 3,
+        "history": [
+            {"status": "completed", "output": paths[0]},
+            {"status": "rejected", "output": str(tmp_path / "bad.pt")},
+            {"status": "completed", "output": paths[1]},
+            {"status": "completed", "output": paths[2]},
+        ],
+    }
+    log = []
+    assert module._rollback_policy(state, log.append, "quality")
+    assert state["current_policy"] == paths[1]
+    assert state["consecutive_failures"] == 0
+    assert state["rollbacks"][0]["reason"] == "quality"
+    assert module._rollback_policy(state, log.append, "again")
+    assert state["current_policy"] == paths[0]
+
+
 def test_next_ppo_path_is_sequential(tmp_path):
     module = _load_module()
     model_dir = tmp_path / "models"
