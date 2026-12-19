@@ -26,7 +26,7 @@ English summary: a Windows-only, screenshot-and-input research prototype for one
 - 永久文本记录：每次实际调用 DeepSeek 的聊天会追加到 `bot/logs/chat_history.log`（时间、玩家、原文、回复或错误）；每次自动接受组队会追加到 `bot/logs/party_accepts.log`（时间、累计次数、点击位置）。它们不受截图上限影响、不自动轮转，也不进入 Git/发布包。
 - 截图默认改为**事件触发**（启动、升级、换层失败、恢复/下降失败、测谎等）；周期截图间隔可在“阈值设置”填入（0 为关闭）。`bot/captures` 图片总大小超过上限（默认 256 MB，可调）时自动删除最早截图，并至少保留最新一张；已有目录会在新版任务保存启动截图时按上限清理。
 - 测谎仪准备弹窗检测；可选地接入 EasyMaple 运动模型自动跟随透明图形；成功后识别模态提示并点击“确认”，失败时保存证据并安全停机。
-- 可选的本地视觉 RL 战斗（默认关闭，需 [requirements-rl.txt](requirements-rl.txt) 中的 PyTorch）：识别玩家位置后裁剪其周围可调大小的局部画面并固定缩放到 96×72；小模型输出移动、三类攻击和单次/连续拾取，在线安全层继续负责药水/休息/测谎/Buff，离线使用行为克隆和 PPO 训练；支持 balanced、dodge、berserk 三套奖励。攻击时默认自动朝向攻击范围内的最近目标，可用 `--no-rl-auto-face` 关闭。几十 MB 的日常数据/模型默认放在仓库内被忽略的 `bot/rl_data`、`bot/rl_models`，只有 GB 级数据集才建议移到仓库外的大容量盘。详见 [docs/RL_COMBAT.md](docs/RL_COMBAT.md)。
+- 可选的本地视觉 RL 战斗（默认关闭，需 [requirements-rl.txt](requirements-rl.txt) 中的 PyTorch）：识别玩家位置后裁剪其周围可调大小的局部画面并固定缩放到 96×72；小模型输出移动、三类攻击和单次/连续拾取，在线安全层继续负责药水/休息/测谎/Buff，离线使用行为克隆和 PPO 训练；支持 balanced、dodge、berserk 三套奖励。攻击时默认自动朝向攻击范围内的最近目标，可用 `--no-rl-auto-face` 关闭。保留旧 `single` 单帧档位，并新增 `motion` 多帧历史档位；`scripts/rl_dashboard.py` 提供仅训练者使用的本地调试面板，显示当前训练阶段、输入尺寸/实测帧间隔、reward 系数表、指标曲线和样本帧。几十 MB 的日常数据/模型默认放在仓库内被忽略的 `bot/rl_data`、`bot/rl_models`，只有 GB 级数据集才建议移到仓库外的大容量盘。详见 [docs/RL_COMBAT.md](docs/RL_COMBAT.md) 和 [docs/RL_TRAINING_DASHBOARD.md](docs/RL_TRAINING_DASHBOARD.md)。
 - 拟人化：随机动作/药水冷却、换层停留与空层切换抖动、安全间隙短暂停、定期轻微鼠标移动。
 - 本地上提权桥接器：游戏以管理员运行时负责发送输入；仅监听 `127.0.0.1`，默认只允许启动 `bot/run_bot.py`。
 - 双击 `StartBot.cmd` 打开 **Night Orchard 控制面板**：一键启动/停止/强制结束、运行状态与遥测、任务历史、实时日志、阈值/键位/聊天设置、环境自检、名牌截取和返回游戏。
@@ -100,7 +100,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\oneclick.ps1
 .\.venv\Scripts\python.exe .\scripts\build_release.py
 ```
 
-当前仓库包含 115 项可离线运行的测试（其中 RL 的模型/PPO 测试需要 PyTorch；未安装时该测试模块自动跳过），重点覆盖策略、整层定时拾取／居中扫描范围／路过拾取、截图存储上限清理、共享阈值校验与运行中重载、键位与多 Buff 调度/文件热重载、RL 拾取/连续拾取动作与安全层禁用旧 Z 触发、遮挡回退、拾取回执 OCR 计数、药水时保留 RL episode、红药底层休息暂停 RL、测谎时释放 RL、RL 攻击目标朝向辅助、BC 单次拾取标签播种、专家标签迁移、聊天设置校验/API 请求长度与密钥隔离、聊天 API／组队接受文本日志、普通聊天提取与组队邀请按钮检测、桥接器安全、控制面板数据格式、面板互斥与焦点保护、下跳／满血满魔休息、启动器文件和缺失模板时的启动保护。测谎求解器的离线/实机验证记录见 [docs/LIE_DETECTOR.md](docs/LIE_DETECTOR.md)；掉落物消失时间调研见 [docs/DROP_TIMING.md](docs/DROP_TIMING.md)；原始录屏、日志和截图不随仓库分发。
+当前仓库包含 122 项可离线运行的测试（其中 RL 的模型/PPO 测试需要 PyTorch；未安装时该测试模块自动跳过），重点覆盖策略、整层定时拾取／居中扫描范围／路过拾取、截图存储上限清理、共享阈值校验与运行中重载、键位与多 Buff 调度/文件热重载、RL 拾取/连续拾取动作与安全层禁用旧 Z 触发、遮挡回退、拾取回执 OCR 计数、药水时保留 RL episode、红药底层休息暂停 RL、测谎时释放 RL、RL 攻击目标朝向辅助、BC 单次拾取标签播种、专家标签迁移、motion 历史输入/单帧模型兼容、训练状态与 dashboard 数据、聊天设置校验/API 请求长度与密钥隔离、聊天 API／组队接受文本日志、普通聊天提取与组队邀请按钮检测、桥接器安全、控制面板数据格式、面板互斥与焦点保护、下跳／满血满魔休息、启动器文件和缺失模板时的启动保护。测谎求解器的离线/实机验证记录见 [docs/LIE_DETECTOR.md](docs/LIE_DETECTOR.md)；掉落物消失时间调研见 [docs/DROP_TIMING.md](docs/DROP_TIMING.md)；原始录屏、日志和截图不随仓库分发。
 
 ## 仓库结构
 

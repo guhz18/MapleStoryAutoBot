@@ -38,6 +38,51 @@ MODE_LABELS = {
     MODE_BALANCED: "综合",
 }
 
+REWARD_TERM_ORDER = (
+    "hp_loss", "exp_gain", "time", "level_up", "death",
+    "no_kill_grace", "no_kill_rate", "no_kill_accel",
+    "engage_bonus", "clean_engage_bonus", "clean_kill_bonus",
+    "move_cost", "pickup_bonus", "occlusion_pickup_bonus",
+)
+REWARD_TERM_LABELS = {
+    "hp_loss": "HP 损失",
+    "exp_gain": "EXP 进度",
+    "time": "时间",
+    "level_up": "升级",
+    "death": "死亡",
+    "no_kill_grace": "无进度宽限",
+    "no_kill_rate": "无进度线性惩罚",
+    "no_kill_accel": "无进度二次加速",
+    "engage_bonus": "交战",
+    "clean_engage_bonus": "无伤交战",
+    "clean_kill_bonus": "无伤进度",
+    "move_cost": "移动代价",
+    "pickup_bonus": "拾取",
+    "occlusion_pickup_bonus": "遮挡拾取",
+}
+REWARD_TERM_NOTES = {
+    "hp_loss": "每损失 1 HP 点的负奖励（HUD 百分比）",
+    "exp_gain": "每获得 1 EXP 百分点的奖励（升级时按跨级拆分）",
+    "time": "每经过 1 秒的负奖励",
+    "level_up": "升级时的单次奖励",
+    "death": "HP 归零时的单次惩罚",
+    "no_kill_grace": "无 EXP 进度多少秒后开始叠加无进度惩罚",
+    "no_kill_rate": "宽限期后每秒的线性惩罚率",
+    "no_kill_accel": "宽限期后每秒的二次惩罚系数",
+    "engage_bonus": "攻击动作且射程内有目标时，每步奖励",
+    "clean_engage_bonus": "上述交战决策本步未掉血时的额外奖励",
+    "clean_kill_bonus": "从上次进度以来未掉血且再次取得进度时的奖励",
+    "move_cost": "按小地图玩家点位移距离计算的移动代价",
+    "pickup_bonus": "每次检测到成功拾取的奖励",
+    "occlusion_pickup_bonus": "玩家被遮挡时发出拾取动作的每步奖励",
+}
+REWARD_FORMULA = (
+    "r = exp_gain w_exp - hp_loss w_hp - dt w_time "
+    "+ level_up w_level - death w_death "
+    "- no_kill_penalty + clean_kill_bonus + engage_bonus "
+    "- route_cost + pickup_bonus + occlusion_pickup_bonus"
+)
+
 # Reward units are:
 #   * hp_loss:  penalty per HP percentage point lost
 #   * exp_gain: reward per EXP percentage point gained

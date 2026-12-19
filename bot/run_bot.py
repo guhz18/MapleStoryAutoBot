@@ -325,6 +325,7 @@ class LiveBot:
                 record_dir=getattr(args, "rl_record_dir", None),
                 deterministic=bool(getattr(args, "rl_deterministic", False)),
                 threads=int(getattr(args, "rl_threads", 2)),
+                debug_dir=getattr(args, "rl_debug_dir", None),
                 log=self.log,
             )
             from bot.rl.pickup_feedback import PickupFeedback
@@ -2375,9 +2376,14 @@ def parse_args() -> argparse.Namespace:
                     help="pixels below the nameplate center used as the crop center")
     ap.add_argument("--rl-interval", type=float,
                     default=DEFAULT_RL_CONFIG.action_interval,
-                    help="policy decision interval while RL controls local combat")
+                    help="minimum action-key hold pace while RL controls local "
+                         "combat; actual observation cadence is also limited "
+                         "by capture/OCR/action playback")
     ap.add_argument("--rl-record-dir", default=None,
                     help="record RL transitions (images, actions, rewards) for training")
+    ap.add_argument("--rl-debug-dir", default=None,
+                    help="write live rollout debug status/frame samples for "
+                         "scripts/rl_dashboard.py (debug-only; opt-in)")
     ap.add_argument("--rl-expert-dir", default=None,
                     help="record legacy local-combat decisions for BC warm-start data")
     ap.add_argument("--rl-deterministic", action="store_true",

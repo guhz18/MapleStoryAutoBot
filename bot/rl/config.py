@@ -11,6 +11,11 @@ class RlConfig:
     Defaults are tuned for the tested 2049x1152 client.  A 640x480 patch around
     the character is reduced to 96x72 RGB pixels, which is roughly a 6.7x
     linear reduction and 44x fewer pixels than the full client capture.
+
+    ``action_interval`` is the minimum action-key hold time.  The effective
+    observation/decision cadence also includes observation, OCR and action
+    play-back time; the live RL runtime measures that cadence separately for
+    the motion-history/debug status.
     """
 
     crop_width: int = 640

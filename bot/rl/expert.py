@@ -40,6 +40,7 @@ class RlExpertRecorder:
                 "crop_width": config.crop_width,
                 "crop_height": config.crop_height,
                 "player_y_offset": config.player_y_offset,
+                "action_interval": config.action_interval,
                 "action_names": list(ACTION_NAMES),
                 "note": "legacy high-level actions mapped to low-level RL labels",
             },

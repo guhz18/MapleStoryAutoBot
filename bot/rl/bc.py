@@ -10,6 +10,8 @@ import torch.nn.functional as F
 
 from bot.rl.actions import ACTION_INDEX, N_ACTIONS
 from bot.rl.data import Episode
+from bot.rl.history import (history_input_channels, history_tier,
+                            stack_episode_history)
 from bot.rl.model import SmallActorCritic, aux_to_tensor, image_to_tensor
 
 
@@ -24,12 +26,31 @@ class BCConfig:
     label_smoothing: float = 0.02
     entropy_coef: float = 0.002
     pickup_single_fraction: float = 0.0
+    history_frames: int = 1
 
 
-def _stack_episodes(episodes: Sequence[Episode]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _stack_episodes(episodes: Sequence[Episode],
+                    history_frames: int = 1
+                    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     if not episodes:
         raise ValueError("no episodes supplied for behavior cloning")
-    images = np.concatenate([np.asarray(e.images, dtype=np.uint8) for e in episodes], axis=0)
+    count = max(1, int(history_frames))
+    target_channels = history_input_channels(count)
+    image_parts: list[np.ndarray] = []
+    for episode in episodes:
+        raw = np.asarray(episode.images, dtype=np.uint8)
+        if raw.ndim != 4:
+            raise ValueError("episode images must be (N, H, W, C)")
+        if raw.shape[3] == 3:
+            if count > 1:
+                raw = stack_episode_history(raw, episode.dones, count)
+        elif raw.shape[3] != target_channels:
+            raise ValueError(
+                "episode images have %d channels but history_frames=%d needs "
+                "%d (or raw RGB for reconstruction)"
+                % (raw.shape[3], count, target_channels))
+        image_parts.append(raw)
+    images = np.concatenate(image_parts, axis=0)
     aux = np.concatenate([np.asarray(e.aux, dtype=np.float32) for e in episodes], axis=0)
     actions = np.concatenate(
         [np.asarray(e.actions, dtype=np.int64) for e in episodes], axis=0)
@@ -48,12 +69,18 @@ def _stack_episodes(episodes: Sequence[Episode]) -> tuple[np.ndarray, np.ndarray
 def train_behavior_cloning(episodes: Sequence[Episode], *,
                            config: BCConfig | None = None,
                            model: SmallActorCritic | None = None,
-                           log: Callable[[str], None] = print
+                           log: Callable[[str], None] = print,
+                           on_epoch: Callable[[dict[str, Any]], None] | None = None
                            ) -> tuple[SmallActorCritic, dict[str, Any]]:
     """Fit the actor with cross-entropy on recorded expert decisions."""
     cfg = config or BCConfig()
     torch.set_num_threads(max(1, int(cfg.threads)))
-    images, aux, actions = _stack_episodes(episodes)
+    history_frames = (
+        model.history_frames if model is not None
+        else max(1, int(cfg.history_frames))
+    )
+    images, aux, actions = _stack_episodes(
+        episodes, history_frames=history_frames)
     if cfg.pickup_single_fraction > 0.0:
         # Legacy pickup demonstrations always ended in a Z burst.  Both
         # single-Z and burst are valid low-level pickup outputs, so seed the
@@ -66,13 +93,22 @@ def train_behavior_cloning(episodes: Sequence[Episode], *,
         actions = actions.copy()
         actions[burst_mask & choose_single] = ACTION_INDEX["pickup"]
     n, height, width, channels = images.shape
-    if channels != 3:
-        raise ValueError("behavior-cloning images must be RGB")
+    if channels != history_input_channels(history_frames):
+        raise ValueError(
+            "behavior-cloning images have %d channels but history_frames=%d "
+            "needs %d"
+            % (channels, history_frames, history_input_channels(history_frames)))
     if model is None:
-        model = SmallActorCritic(input_height=height, input_width=width)
+        model = SmallActorCritic(
+            input_height=height, input_width=width,
+            history_frames=history_frames)
     else:
         if (model.input_height, model.input_width) != (height, width):
             raise ValueError("base model input size does not match the dataset")
+        if model.input_channels != channels:
+            raise ValueError(
+                "base model expects %d input channels but the dataset provides "
+                "%d" % (model.input_channels, channels))
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
     rng = np.random.default_rng(cfg.seed)
@@ -151,12 +187,17 @@ def train_behavior_cloning(episodes: Sequence[Episode], *,
                 "val_loss=%.4f val_acc=%.3f"
                 % (epoch + 1, cfg.epochs, record["train_loss"],
                    record["train_acc"], val_loss, val_acc))
+        if on_epoch is not None:
+            on_epoch(record)
     model.load_state_dict(best_state)
     model.eval()
     report = {
         "examples": int(n),
         "train_examples": int(len(train_idx)),
         "val_examples": int(len(val_idx)),
+        "history_frames": int(history_frames),
+        "input_channels": int(channels),
+        "tier": history_tier(history_frames),
         "action_counts": {str(i): int(c) for i, c in enumerate(class_counts) if c},
         "best_val_acc": float(best_val_acc),
         "pickup_single_fraction": float(cfg.pickup_single_fraction),

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from collections import deque
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +16,8 @@ import torch
 from bot.rl.actions import ACTION_NAMES, N_ACTIONS, KeyController
 from bot.rl.config import RlConfig
 from bot.rl.data import RolloutRecorder
+from bot.rl.history import (history_input_channels, history_tier,
+                            stack_history_frames)
 from bot.rl.model import aux_to_tensor, image_to_tensor, load_checkpoint
 from bot.rl.observation import make_rl_observation
 from bot.rl.rewards import RewardTracker, validate_mode
@@ -39,6 +42,7 @@ class RlCombatSession:
     def __init__(self, *, policy_path: str | Path, config: RlConfig, io: Any,
                  mode: str | None = None, record_dir: str | Path | None = None,
                  deterministic: bool = False, threads: int = 2,
+                 debug_dir: str | Path | None = None,
                  log: Callable[[str], None] = print):
         torch.set_num_threads(max(1, int(threads)))
         self.io = io
@@ -50,6 +54,10 @@ class RlCombatSession:
             raise ValueError("checkpoint action count does not match this action map")
         if self.model.aux_dim != 2 + N_ACTIONS:
             raise ValueError("checkpoint auxiliary dimension does not match this state")
+        self.history_frames = int(self.model.history_frames)
+        self.input_channels = int(self.model.input_channels)
+        if self.input_channels != history_input_channels(self.history_frames):
+            raise ValueError("checkpoint input channels do not match its history tier")
         self.checkpoint_mode = self.payload.get("mode")
         self.mode = validate_mode(mode or self.checkpoint_mode or "balanced")
         self.deterministic = bool(deterministic)
@@ -84,6 +92,10 @@ class RlCombatSession:
                     "crop_width": self.config.crop_width,
                     "crop_height": self.config.crop_height,
                     "player_y_offset": self.config.player_y_offset,
+                    "input_channels": self.input_channels,
+                    "history_frames": self.history_frames,
+                    "history_tier": history_tier(self.history_frames),
+                    "action_interval": self.config.action_interval,
                     "action_names": list(ACTION_NAMES),
                     "policy_path": str(self.policy_path),
                     "deterministic": self.deterministic,
@@ -100,18 +112,133 @@ class RlCombatSession:
         self.total_reward = 0.0
         self.last_reward = 0.0
         self.last_reward_parts: dict[str, float] = {}
+        self._history_images: deque[Any] = deque(maxlen=max(1, self.history_frames))
+        self._history_times: deque[float] = deque(maxlen=max(1, self.history_frames))
+        self._history_deltas: list[float] = []
+        self._debug_history: list[dict[str, Any]] = []
+        self._last_debug_transition = 0
+        self.debug_dir = Path(debug_dir) if debug_dir else None
+        self.status_writer = None
+        self._debug_frames: list[dict[str, Any]] = []
         self.occluded_steps = 0
         self.total_action_steps = 0
         self._last_logged = 0
         self._closed = False
         self.started_at = time.time()
+        if self.debug_dir is not None:
+            try:
+                self._init_debug_status()
+            except Exception as exc:
+                self.log_callback(
+                    "RL debug status disabled: %s: %s"
+                    % (type(exc).__name__, exc))
+                self.debug_dir = None
+                self.status_writer = None
         self.log_callback(
             "RL combat session loaded: mode=%s checkpoint=%s "
-            "crop=%dx%d input=%dx%d deterministic=%s"
+            "crop=%dx%d input=%dx%d history=%d (%s) deterministic=%s"
             % (self.mode, self.checkpoint_mode, self.config.crop_width,
                self.config.crop_height, self.config.input_width,
-               self.config.input_height, self.deterministic)
+               self.config.input_height, self.history_frames,
+               history_tier(self.history_frames), self.deterministic)
         )
+
+    # --------------------------------------------------------------- debugging
+    def _init_debug_status(self) -> None:
+        if self.debug_dir is None:
+            return
+        from bot.rl.debug import StatusWriter, input_payload
+
+        self.status_writer = StatusWriter(
+            self.debug_dir / "rollout_status.json",
+            kind="rollout",
+            stage="live_rollout",
+            policy=str(self.policy_path),
+            mode=self.mode,
+            deterministic=self.deterministic,
+            input=input_payload(
+                self.model, self.config,
+                history_frames=self.history_frames,
+                interval_note=(
+                    "measured between consecutive policy observations; "
+                    "action_interval is the minimum key-hold time"
+                ),
+            ),
+            frames=[],
+            history=[],
+        )
+
+    def _history_interval_mean(self) -> float | None:
+        if not self._history_deltas:
+            return None
+        return float(sum(self._history_deltas) / len(self._history_deltas))
+
+    def _publish_debug(self, *, final: bool = False) -> None:
+        if self.status_writer is None or self.debug_dir is None:
+            return
+        from bot.rl.debug import input_payload, save_frame_set
+
+        frames = list(self._history_images)
+        times = list(self._history_times)
+        frame_entries: list[dict[str, Any]] = []
+        if frames:
+            current_time = self._history_times[-1] if times else time.time()
+            ages = [max(0.0, current_time - stamp) for stamp in times]
+            labels = [
+                "current" if i == len(frames) - 1 else "history"
+                for i in range(len(frames))
+            ]
+            frame_entries = save_frame_set(
+                self.debug_dir, "rollout", frames, labels=labels, ages=ages)
+            self._debug_frames = frame_entries
+        duration = max(0.0, time.time() - self.started_at)
+        stats = self.tracker.stats
+        snapshot = {
+            "time": time.time(),
+            "elapsed": duration,
+            "transitions": self.total_transitions,
+            "episodes": self.episodes,
+            "total_reward": self.total_reward,
+            "hp_lost": stats["hp_lost"],
+            "kills": stats["kills"],
+            "clean_kills": stats["clean_kills"],
+            "pickups": stats["pickups"],
+            "pickup_attempts": stats["pickup_attempts"],
+            "occluded_steps": self.occluded_steps,
+        }
+        self._debug_history.append(snapshot)
+        if len(self._debug_history) > 600:
+            self._debug_history = self._debug_history[-600:]
+        fields = {
+            "input": input_payload(
+                self.model, self.config,
+                history_frames=self.history_frames,
+                measured_interval=self._history_interval_mean(),
+                interval_note=(
+                    "measured between consecutive policy observations; "
+                    "action_interval is the minimum key-hold time"
+                ),
+            ),
+            "frames": self._debug_frames,
+            "history": list(self._debug_history),
+            "transitions": self.total_transitions,
+            "episodes": self.episodes,
+            "total_reward": self.total_reward,
+            "last_reward": self.last_reward,
+            "last_reward_parts": dict(self.last_reward_parts),
+            "tracker": dict(stats),
+            "rates": {
+                "wall_seconds": duration,
+                "transitions_per_second": (
+                    self.total_transitions / duration if duration > 0 else 0.0),
+                "kills_per_minute": (
+                    stats["kills"] * 60.0 / duration if duration > 0 else 0.0),
+            },
+        }
+        if final:
+            self.status_writer.finish(**fields)
+        else:
+            self.status_writer.update(**fields)
 
     @property
     def has_pending(self) -> bool:
@@ -144,7 +271,22 @@ class RlCombatSession:
             n_actions=N_ACTIONS,
             config=self.config,
         )
-        image_tensor = image_to_tensor(local.image)
+        if self.history_frames > 1:
+            if self._history_times:
+                delta = max(0.0, float(local.timestamp) - self._history_times[-1])
+                if 0.0 < delta < 30.0:
+                    self._history_deltas.append(delta)
+            self._history_images.append(local.image)
+            self._history_times.append(float(local.timestamp))
+            model_image = stack_history_frames(
+                list(self._history_images), self.history_frames)
+        else:
+            self._history_images.clear()
+            self._history_times.clear()
+            self._history_images.append(local.image)
+            self._history_times.append(float(local.timestamp))
+            model_image = local.image
+        image_tensor = image_to_tensor(model_image)
         aux_tensor = aux_to_tensor(local.aux)
         action_id, logprob, value = self.model.act(
             image_tensor, aux_tensor, deterministic=self.deterministic)
@@ -153,7 +295,7 @@ class RlCombatSession:
         if not player_visible:
             self.occluded_steps += 1
         self.pending = {
-            "image": local.image,
+            "image": model_image,
             "aux": local.aux,
             "action": int(action_id),
             "name": name,
@@ -243,6 +385,17 @@ class RlCombatSession:
                    stats["pickup_attempts"],
                    stats["occlusion_pickup_attempts"])
             )
+        if self.status_writer is not None:
+            if (self.total_transitions == 1
+                    or self.total_transitions - self._last_debug_transition >= 100):
+                self._last_debug_transition = self.total_transitions
+                try:
+                    self._publish_debug()
+                except Exception as exc:
+                    self.log_callback(
+                        "RL debug status failed: %s: %s"
+                        % (type(exc).__name__, exc))
+                    self.status_writer = None
 
     def continue_episode(self) -> None:
         """Record the last transition as non-terminal before a new RL action."""
@@ -257,6 +410,8 @@ class RlCombatSession:
         self.completed = None
         self.key_controller.release_all()
         self.prev_action = 0
+        self._history_images.clear()
+        self._history_times.clear()
         if self._episode_transitions > 0:
             self.episodes += 1
         self._episode_transitions = 0
@@ -287,6 +442,13 @@ class RlCombatSession:
         if self._closed:
             return
         self._closed = True
+        if self.status_writer is not None:
+            try:
+                self._publish_debug(final=True)
+            except Exception as exc:
+                self.log_callback(
+                    "RL debug final status failed: %s: %s"
+                    % (type(exc).__name__, exc))
         self.end_episode()
         self.release()
         ended_at = time.time()
@@ -310,6 +472,14 @@ class RlCombatSession:
             "policy_path": str(self.policy_path),
             "input_height": self.model.input_height,
             "input_width": self.model.input_width,
+            "input_channels": self.input_channels,
+            "history_frames": self.history_frames,
+            "history_tier": history_tier(self.history_frames),
+            "history_interval_seconds": self._history_interval_mean(),
+            "history_interval_note": (
+                "mean time between consecutive policy observations; "
+                "action_interval is the minimum key-hold time"
+            ),
             "crop_width": self.config.crop_width,
             "crop_height": self.config.crop_height,
             "player_y_offset": self.config.player_y_offset,

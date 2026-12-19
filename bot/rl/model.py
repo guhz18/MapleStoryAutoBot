@@ -9,6 +9,7 @@ import torch
 import torch.nn as nn
 
 from bot.rl.actions import ACTION_NAMES, N_ACTIONS
+from bot.rl.history import history_tier
 
 MODEL_FORMAT = "msab-rl-model-v1"
 
@@ -19,18 +20,37 @@ class SmallActorCritic(nn.Module):
     def __init__(self, n_actions: int = N_ACTIONS,
                  aux_dim: int = 2 + N_ACTIONS,
                  input_height: int = 72, input_width: int = 96,
-                 channels: int = 16):
+                 channels: int = 16,
+                 input_channels: int | None = None,
+                 history_frames: int | None = None):
         super().__init__()
         if n_actions <= 0 or aux_dim <= 0:
             raise ValueError("n_actions and aux_dim must be positive")
+        if history_frames is None:
+            if input_channels is None:
+                history_frames = 1
+            else:
+                if int(input_channels) % 3:
+                    raise ValueError("input_channels must be a multiple of 3")
+                history_frames = max(1, int(input_channels) // 3)
+        history_frames = int(history_frames)
+        if history_frames < 1:
+            raise ValueError("history_frames must be at least 1")
+        if input_channels is None:
+            input_channels = 3 * history_frames
+        input_channels = int(input_channels)
+        if input_channels != 3 * history_frames:
+            raise ValueError("input_channels must equal 3 * history_frames")
         self.n_actions = int(n_actions)
         self.aux_dim = int(aux_dim)
         self.input_height = int(input_height)
         self.input_width = int(input_width)
         self.channels = int(channels)
+        self.input_channels = input_channels
+        self.history_frames = history_frames
         c = self.channels
         self.conv = nn.Sequential(
-            nn.Conv2d(3, c, kernel_size=3, stride=2, padding=1),
+            nn.Conv2d(self.input_channels, c, kernel_size=3, stride=2, padding=1),
             nn.ReLU(inplace=True),
             nn.Conv2d(c, c * 2, kernel_size=3, stride=2, padding=1),
             nn.ReLU(inplace=True),
@@ -48,7 +68,14 @@ class SmallActorCritic(nn.Module):
 
     def forward(self, image: torch.Tensor, aux: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         if image.ndim != 4:
-            raise ValueError("image tensor must be (batch, 3, height, width)")
+            raise ValueError(
+                "image tensor must be (batch, %d, height, width)"
+                % self.input_channels)
+        if int(image.shape[1]) != self.input_channels:
+            raise ValueError(
+                "image tensor has %d channels but this tier needs %d "
+                "(history_frames=%d)"
+                % (int(image.shape[1]), self.input_channels, self.history_frames))
         if aux.ndim != 2:
             raise ValueError("aux tensor must be (batch, aux_dim)")
         features = self.conv(image).flatten(1)
@@ -82,8 +109,8 @@ def image_to_tensor(image: np.ndarray, device: str | torch.device = "cpu") -> to
     arr = np.asarray(image)
     if arr.ndim == 3:
         arr = arr[None, ...]
-    if arr.ndim != 4 or arr.shape[-1] != 3:
-        raise ValueError("image must be HWC or NHWC RGB")
+    if arr.ndim != 4 or arr.shape[-1] <= 0:
+        raise ValueError("image must be HWC or NHWC with one or more channels")
     tensor = torch.from_numpy(arr.astype(np.float32) / 255.0)
     tensor = tensor.permute(0, 3, 1, 2).contiguous()
     return tensor.to(device)
@@ -111,6 +138,9 @@ def save_checkpoint(path: str | Path, model: SmallActorCritic, *,
         "aux_dim": model.aux_dim,
         "input_height": model.input_height,
         "input_width": model.input_width,
+        "input_channels": model.input_channels,
+        "history_frames": model.history_frames,
+        "tier": history_tier(model.history_frames),
         "channels": model.channels,
         "action_names": list(ACTION_NAMES),
         "mode": mode,
@@ -131,14 +161,65 @@ def load_checkpoint(path: str | Path, *,
         raise ValueError("not a supported RL combat checkpoint")
     if tuple(payload.get("action_names", ())) != ACTION_NAMES:
         raise ValueError("checkpoint action map does not match this code")
+    state_dict = payload.get("state_dict", {})
+    first_conv = state_dict.get("conv.0.weight") if isinstance(state_dict, dict) else None
+    stored_channels = payload.get("input_channels")
+    if stored_channels is None and first_conv is not None:
+        stored_channels = int(first_conv.shape[1])
+    input_channels = int(stored_channels or 3)
+    history_frames = int(payload.get(
+        "history_frames", max(1, input_channels // 3)))
     model = SmallActorCritic(
         n_actions=int(payload["n_actions"]),
         aux_dim=int(payload["aux_dim"]),
         input_height=int(payload["input_height"]),
         input_width=int(payload["input_width"]),
         channels=int(payload.get("channels", 16)),
+        input_channels=input_channels,
+        history_frames=history_frames,
     )
     model.load_state_dict(payload["state_dict"])
     model.to(device)
     model.eval()
     return model, payload
+
+
+def inflate_history_model(model: SmallActorCritic,
+                          history_frames: int) -> SmallActorCritic:
+    """Warm-start a motion tier from a single-frame checkpoint.
+
+    The old RGB kernels are copied into the newest-frame (last) slice and
+    earlier history slices start at zero.  Only the first convolution changes
+    shape; all other weights are preserved.
+    """
+    target = int(history_frames)
+    if target < 1:
+        raise ValueError("history_frames must be at least 1")
+    if model.history_frames == target:
+        return model
+    if model.history_frames != 1:
+        raise ValueError(
+            "a model with %d history frames cannot be inflated to %d"
+            % (model.history_frames, target))
+    if target == 1:
+        return model
+    upgraded = SmallActorCritic(
+        n_actions=model.n_actions,
+        aux_dim=model.aux_dim,
+        input_height=model.input_height,
+        input_width=model.input_width,
+        channels=model.channels,
+        history_frames=target,
+    )
+    old_state = model.state_dict()
+    new_state = upgraded.state_dict()
+    for name, old_value in old_state.items():
+        if name == "conv.0.weight":
+            target_value = new_state[name].clone()
+            target_value[:, -3:, :, :] = old_value
+            new_state[name] = target_value
+        else:
+            new_state[name] = old_value.clone()
+    upgraded.load_state_dict(new_state)
+    upgraded.to(next(model.parameters()).device)
+    return upgraded

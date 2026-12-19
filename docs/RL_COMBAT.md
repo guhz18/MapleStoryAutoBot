@@ -331,3 +331,24 @@ RL 目录里的 `summary_*.json` 含击杀、干净击杀、掉血、无击杀�
   的底部恢复到该位置反复卡住；当前没有 bot 任务运行。需要人工把角色移回可
   战斗层/目标地图后，才能补 37 级 legacy 基线、完整 berserk 评估，并继续多
   地图验证。此批次尚未完成验收，E: 盘未使用。
+
+### 2026-12-19 reward/输入/训练面板（调试基础设施）
+
+用户要求完整展示 reward 系数、角色附近裁剪范围，并加入运动历史输入和
+仅训练者使用的实时调试面板。实现细节、完整 14 项 reward 表和裁剪几何见
+[RL_TRAINING_DASHBOARD.md](RL_TRAINING_DASHBOARD.md)。
+
+- 旧 `single` 单帧档位和原有 checkpoint 保留；新增 `motion` 档位，输入为
+  过去 `T` 帧 RGB 的通道堆叠（当前由 CLI/checkpoint 的 `history_frames`
+  定义，`T≥2`）。旧的单帧模型可通过 `--history-frames 2` 升级第一层卷积后
+  继续 BC；当前训练面板在 `scripts/rl_dashboard.py`。
+- dashboard 默认读取 `bot/rl_models/runtime/training_status.json`，训练脚本
+  会逐 epoch 写入；live rollout 需显式 `--rl-debug-dir`。面板显示阶段、
+  epoch/指标、输入尺寸与实测间隔、sample frames、以及三种 mode 的 reward
+  系数表。
+- 当前 motion 历史帧定义为“相邻策略决策帧”；实测决策节奏约 0.42–0.51 s
+  （约 2–2.4 Hz），配置的 `action_interval=0.10` 只是按键保持下界。严格的
+  0.1 s 两帧需要独立高速采样器，此限制已在 dashboard 和文档中明确，不把
+  0.10 s 写成实测帧间隔。
+- 此基础设施改动不处理角色卡点，也不代表 RL 最终验收；角色仍需回到可战斗
+  层后才能继续实机评估和 motion PPO rollout。

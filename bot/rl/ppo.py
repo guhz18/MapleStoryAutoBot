@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import torch
@@ -145,7 +145,9 @@ class PPOTrainer:
                            gae_lambda=self.config.gae_lambda)
         return buffer
 
-    def update(self, buffer: RolloutBuffer) -> dict[str, float]:
+    def update(self, buffer: RolloutBuffer, *,
+               on_epoch: Callable[[dict[str, float]], None] | None = None
+               ) -> dict[str, float]:
         if len(buffer) == 0:
             raise ValueError("empty rollout buffer")
         cfg = self.config
@@ -163,8 +165,10 @@ class PPOTrainer:
         total_policy = total_value = total_entropy = 0.0
         updates = 0
         self.model.train()
-        for _epoch in range(max(1, cfg.epochs)):
+        for epoch_index in range(max(1, cfg.epochs)):
             np.random.shuffle(index)
+            epoch_policy = epoch_value = epoch_entropy = 0.0
+            epoch_updates = 0
             for start in range(0, n, batch_size):
                 batch = index[start:start + batch_size]
                 image_tensor, aux_tensor = self._tensor_pair(
@@ -194,6 +198,18 @@ class PPOTrainer:
                 total_value += float(value_loss.item())
                 total_entropy += float(entropy.item())
                 updates += 1
+                epoch_policy += float(policy_loss.item())
+                epoch_value += float(value_loss.item())
+                epoch_entropy += float(entropy.item())
+                epoch_updates += 1
+            if on_epoch is not None:
+                on_epoch({
+                    "epoch": float(epoch_index + 1),
+                    "policy_loss": epoch_policy / max(1, epoch_updates),
+                    "value_loss": epoch_value / max(1, epoch_updates),
+                    "entropy": epoch_entropy / max(1, epoch_updates),
+                    "steps": float(n),
+                })
         self.model.eval()
         return {
             "policy_loss": total_policy / max(1, updates),

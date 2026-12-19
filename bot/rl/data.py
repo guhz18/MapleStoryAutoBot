@@ -14,7 +14,7 @@ DATASET_FORMAT = "msab-rl-episode-v1"
 
 @dataclass
 class Episode:
-    images: np.ndarray          # uint8 (N, H, W, 3)
+    images: np.ndarray          # uint8 (N, H, W, C); C=3 or 3*history_frames
     aux: np.ndarray             # float32 (N, A)
     actions: np.ndarray         # int64 (N,)
     rewards: np.ndarray         # float32 (N,)
