@@ -5,7 +5,7 @@ RL 数据/模型仍在项目的 `bot/rl_data`、`bot/rl_models` 下，未使用 
 
 ## 1. 当前 reward 函数
 
-代码位置：`bot/rl/rewards.py`。下面是 14 个项的完整系数。它们都是 **reward
+代码位置：`bot/rl/rewards.py`。下面是 15 个项的完整系数。它们都是 **reward
 系数**，不是神经网络的逐层参数；不同 mode 的策略用不同系数训练。
 
 | 项 | 含义 | balanced | dodge | berserk |
@@ -21,6 +21,7 @@ RL 数据/模型仍在项目的 `bot/rl_data`、`bot/rl_models` 下，未使用 
 | `engage_bonus` | 攻击动作且有目标在射程内，每步 | 0.002 | 0.002 | 0.002 |
 | `clean_engage_bonus` | 上述交战步未掉血的额外奖励 | 0.005 | 0.007 | 0.0 |
 | `clean_kill_bonus` | 从上次进度以来未掉血、再次取得进度 | 2.5 | 3.5 | 1.0 |
+| `whiff_penalty` | 攻击动作但射程内没有目标 | 0.35 | 0.50 | 0.20 |
 | `move_cost` | 按小地图玩家点移动距离 | 0.008 | 0.006 | 0.010 |
 | `pickup_bonus` | 每次成功拾取 | 0.25 | 0.25 | 0.20 |
 | `occlusion_pickup_bonus` | 玩家被遮挡时发出拾取动作，每步 | 0.15 | 0.15 | 0.10 |
@@ -43,6 +44,7 @@ reward = base_reward
        - no_kill_penalty
        + clean_kill_bonus
        + engage_bonus
+       - whiff_penalty
        - move_cost * moved_distance
        + pickup_bonus * pickups
        + occlusion_pickup_bonus
@@ -57,6 +59,9 @@ reward = base_reward
 - “无伤”指本步 `hp_loss <= 0`；从上次进度以来累计掉血由另一个标记维护。
 - 目标在射程内由主循环的 targets-in-range 提供；动作名以 `normal_attack_`、
   `strong_attack_`、`group_attack_` 开头才算攻击。
+- `whiff_penalty` 在攻击动作且最新画面中射程内目标数为 0 时扣除。当前还不能
+  可靠读取每次砍击的真实伤害数字，所以它是“没有目标却挥刀”的空击信号，不是
+  逐刀伤害确认；有当前目标时才给 `engage_bonus`，并关闭本项。
 - 拾取奖励只统计成功拾取数量；`occlusion_pickup_bonus` 还会在玩家遮挡时
   给拾取动作一步奖励，用来给遮挡下的拾取探索提供梯度信号。
 
@@ -77,12 +82,18 @@ reward = base_reward
   one-hot。这个 aux 只有上一动作，没有视觉历史；视觉历史是本次新增的
   motion 档位提供的。
 
-最近 RL 运行的实测决策节奏约为 0.42–0.51 秒/步（约 2–2.4 Hz），
+旧单帧/决策帧运行的实测策略观测节奏约为 0.42–0.51 秒/步（约 2–2.4 Hz），
 例如 3,545 transitions / 1,798.74 s = 0.507 s，3,815 / 1,798.2 s = 0.471 s，
 3,902 / 1,646 s = 0.422 s（berserk 提前停止的那次）。
 `action_interval=0.10` 是动作执行后的最小按住时间，不是完整的“观测到下一
-次观测”的实际间隔；实际间隔还包括观测/OCR/动作执行。这个区别在 dashboard
-中被明确显示，不会把 0.10 s 当成实测帧间隔。
+次观测”的实际间隔。
+
+Motion 档位现在支持 `RlConfig.history_interval` 定时高速采样，默认
+**0.10 秒**；每次动作前在实时画面上连续抓取 T 帧，并对每帧重新定位玩家
+再裁剪。60 秒实测历史帧间隔约 **0.107–0.111 秒**。`--rl-history-interval 0`
+仍可选择旧的相邻决策帧历史。因为历史上限定了 `T≥2`，两帧 motion 档位就是
+当前帧 + 0.1 秒前的历史帧。这个间隔在数据与 dashboard 中会显示为目标值和
+实测值，二者不混同。
 
 ## 3. 模型档位与对象/运动历史
 
@@ -105,20 +116,23 @@ reward = base_reward
   升级（历史通道初始为 0）后继续 BC。
 - BC 的 motion 档位可以从单帧 expert 记录重建每个 episode 内的前序帧；
   episode 的 `dones=True` 会清空历史，不跨 episode。
+- 单帧模型升级到 motion 档位时，旧 RGB 卷积权重放入“当前帧”通道，新增历史
+  通道以 0 初始化，因此初始行为等价于旧模型。`balanced_motion_seed_20261219_v2.pt`
+  就是以 `balanced_pickup_002.pt` 这样升级得到的 PPO 初始化种子。
 - PPO 是 on-policy：motion checkpoint 需要由 motion 策略实际记录的 rollout；
   `rl_train.py` 会拒绝单帧数据和 motion checkpoint 的混用，因为旧
   log-prob/value 是在另一组输入上产生的。runtime 记录的 motion 数据已经把
   堆叠后的输入写入 episode 的 `images`，所以新的 rollout 可以直接用于 PPO。
-- 当前 history 的定义是“相邻策略决策帧”；因此两个历史帧的实际间隔等于
-  策略观测间隔（当前约 0.5 s），不是 0.1 s。若需要严格的 0.1 s 两帧，需要
-  在真实游戏画面上做独立的高速帧采样，并与数据采集/BC 数据格式同步；当前
-  版本没有伪装成已经做了 0.1 s。dashboard 会显示实测值，并保留这个说明。
+- 实机高速采样时，每帧都会用最新画面重新寻找玩家位置，再把同一最新画面
+  用于射程判断和自动朝向；这样避免额外抓帧的时间差造成“看见怪物却按旧画面
+  空挥”的假空击。奖励仍使用最新的 targets-in-range。
 
 本轮还实际训练了一个 2 帧 motion 档位的 BC 版本，用来验证输入/训练/面板
 链路：`bot/rl_models/models/bc/bc_motion_20261219_1225.pt`，10,409 个
-examples，80 epochs，最佳验证准确率 0.8300；旧单帧全模型为 0.8377。它只是
-输入档位的 BC 验证，不是游戏内性能提升，也尚未用于新一轮 live rollout；
-当前角色仍被卡在图底部，motion PPO 需要先恢复实机并重新采集 motion 轨迹。
+examples，80 epochs，最佳验证准确率 0.8300；旧单帧全模型为 0.8377。该 BC
+使用相邻决策帧历史，是运动输入链路的验证模型；新的高速 Motion PPO 使用
+`balanced_motion_seed_20261219_v2.pt`（从 balanced_002 升级的零历史通道种子）
+进行 0.1 秒高速采样。
 
 ## 4. 训练调试面板
 
@@ -163,3 +177,43 @@ python bot/run_bot.py ... --rl-policy <policy.pt> \
 
 本轮没有改动普通 legacy 启动路径；训练状态写入是 opt-in/调试性质，live
 写入只在显式传入 `--rl-debug-dir` 时发生。
+
+## 5. 自助启动一组 PPO（采集 + 更新）
+
+推荐用 `scripts/rl_ppo_cycle.py`；它会：
+
+1. 通过现有管理员桥启动 `bot/run_bot.py` 采集 RL rollout；
+2. 等采集结束后，运行 `scripts/rl_train.py` 做 PPO 更新；
+3. 实时写入 dashboard 状态，并输出下一 checkpoint。
+
+运行前确保：
+
+- 管理员桥在运行（`python bot\admin_client.py ping` 返回 ok）；
+- 小地图处于**展开且完整**的布局（标题栏下面有地点信息和地图；如果只剩
+  “金银岛 …”标题或地图被折叠，点小地图标题栏的 `+` 直到完整地图出现）；
+- 当前没有另一个运行中的 bot（脚本也会检查并拒绝）。
+
+示例（PowerShell，在仓库根目录执行）：
+
+```powershell
+.\.venv\Scripts\python.exe .\scripts\rl_ppo_cycle.py `
+  --policy bot\rl_models\models\balanced\balanced_motion_seed_20261219_v2.pt `
+  --mode balanced --seconds 1800 --history-interval 0.1 `
+  --record-dir bot\rl_data\datasets\rollouts\balanced\20261219_1330_motion_ppo `
+  --output bot\rl_models\models\balanced\balanced_motion_ppo_001.pt `
+  --epochs 40 --batch-size 64 --lr 0.0001 --entropy-coef 0.015 --threads 8
+```
+
+- `--seconds` 是 live rollout 时长；实际采样条数受动作/观测速度影响。
+- `--history-interval 0.1` 是 motion 历史帧目标间隔；必须用 2 帧或更多
+  历史通道的 checkpoint 才能获得运动历史。
+- 只训练已有 rollout、不采集：给 `--dataset <rollout目录>`（仍会用
+  `--policy` 作为 PPO 初始化模型）。
+- 只采集不训练：加 `--skip-train`。
+- 采集中断但想用已经写入的数据训练：加 `--train-partial`。
+- 想换 mode/时长/输出路径，改对应参数即可。也可以在控制面板/管理员桥
+  启动 `bot/run_bot.py`，等它结束后再单独运行 `scripts/rl_train.py`；
+  orchestrator 只是把这两步串起来。
+
+当前实机若显示 “MP potions look exhausted”，bot 会按安全层回退到普通攻击
+（Ctrl）；如需继续使用 X/C 技能，重新补充蓝药后再启动一组。

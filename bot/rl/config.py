@@ -24,6 +24,7 @@ class RlConfig:
     input_height: int = 72
     player_y_offset: int = 70
     action_interval: float = 0.10
+    history_interval: float = 0.10
 
     def __post_init__(self) -> None:
         for name in ("crop_width", "crop_height", "input_width", "input_height"):
@@ -34,6 +35,8 @@ class RlConfig:
             raise ValueError("player_y_offset must be an integer")
         if self.action_interval <= 0:
             raise ValueError("action_interval must be positive")
+        if self.history_interval < 0:
+            raise ValueError("history_interval must be non-negative")
 
     @property
     def input_size(self) -> tuple[int, int]:

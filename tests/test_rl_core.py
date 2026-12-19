@@ -272,6 +272,15 @@ def test_reward_tracker_incentivizes_clean_attacks_in_range():
     far.step(before, kept, 0.1, action_name="normal_attack_hold",
              targets_in_range=0)
     assert far.last_breakdown["engage_bonus"] == 0.0
+    assert far.last_breakdown["whiff_penalty"] == pytest.approx(0.5)
+    assert far.stats["whiff_steps"] == 1
+    assert far.stats["whiff_penalty_total"] == pytest.approx(0.5)
+
+    # A movement action with no target is not a whiff, even with zero targets.
+    moving = RewardTracker(MODE_DODGE)
+    moving.step(before, kept, 0.1, action_name="left", targets_in_range=0)
+    assert moving.last_breakdown["whiff_penalty"] == 0.0
+    assert moving.stats["whiff_steps"] == 0
 
 
 def test_reward_tracker_pays_pickup_bonus_and_records_attempts():

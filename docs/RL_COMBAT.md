@@ -171,6 +171,17 @@ reward = -w_hp * HP损失 + w_exp * EXP获得 - w_time * 实际耗时
 
 其余安全动作（喝药、坐下/底层休息、Buff、测谎）没有动作奖励。
 
+空击惩罚（2026-12-19 加入）：攻击动作且最新画面里射程内目标数为 0 时，每步
+扣 `whiff_penalty`。系数按 mode 分别为 `balanced=0.35`、`dodge=0.50`、
+`berserk=0.20`；攻击动作有目标时仍给 `engage_bonus`，不扣空击。当前无法可靠
+读取每刀的真实伤害数字，因此这是基于最新 targets-in-range 的空挥惩罚，不是
+逐刀伤害确认。
+
+Motion 历史帧现在默认按 `history_interval=0.10` 秒在动作前高速抓取；每帧都
+重新定位玩家，最新帧用于射程判断和自动朝向。`--rl-history-interval 0` 可回退
+到旧的相邻决策帧历史；单帧模型忽略该值。完整表、阈值和 dashboard 说明见
+`docs/RL_TRAINING_DASHBOARD.md`。
+
 | 模式 | HP 损失权重 | EXP 获得权重 | 时间权重 | 干净击杀 | 无击杀宽限/基础倍率 | 定位 |
 |---|---:|---:|---:|---:|---|---|
 | `dodge` | 1.8 | 2.0 | 0.04 | 3.5 | 7s / 0.00175 | 少掉血但必须进攻 |
@@ -213,6 +224,7 @@ reward = -w_hp * HP损失 + w_exp * EXP获得 - w_time * 实际耗时
    运行。只有旧策略仍准备做本地战斗/移动时才由 RL 接管；安全动作仍走旧逻辑。
 4. **PPO 更新**：`scripts/rl_train.py` 读取 rollout，GAE + clipped surrogate 更新
    actor/critic，输出 checkpoint 和 report。
+   `scripts/rl_ppo_cycle.py` 可把“启动实机采集 + 自动随后 PPO 更新”串成一条命令。
 5. **模式微调**：以 `balanced` 为基座分别训练 `dodge`、`berserk`，每轮用
    `scripts/rl_report.py` 查看 kills/clean_kills、HP 损失、无击杀惩罚、移动成本、
    拾取与速率。旧的 14 动作数据集/模型在 `bot\rl_data\archive\` 存档，不与
@@ -263,7 +275,8 @@ RL 目录里的 `summary_*.json` 含击杀、干净击杀、掉血、无击杀�
 - 专家数据的攻击标签来自旧策略的高层动作，没有记录攻击朝向；当前默认靠控制器的
   目标朝向辅助执行攻击，也可用 `--no-rl-auto-face` 让策略自行从移动动作与奖励中
   学习朝向。训练统计中的攻击/奖励仍按模型选择的动作计算。
-- RL 输入只有局部裁剪和 HP/MP/上一动作，不含小地图；全局换层/寻路继续由旧控制器
+- RL 输入是局部裁剪（单帧或 motion 历史帧）和 HP/MP/上一动作，不含小地图；
+  motion 历史帧的实时采样与 PPO 说明见 `docs/RL_TRAINING_DASHBOARD.md`；全局换层/寻路继续由旧控制器
   负责，`up`/`down`/`jump` 只用于局部爬绳/位移。
 - 普通喝药锁定 RL 按键但保留同一 episode；红药底层休息、测谎、完全失去玩家
   定位、换层/恢复/组队/聊天等模式切换会结束 episode。Buff 刷新和模型自己的
@@ -335,7 +348,7 @@ RL 目录里的 `summary_*.json` 含击杀、干净击杀、掉血、无击杀�
 ### 2026-12-19 reward/输入/训练面板（调试基础设施）
 
 用户要求完整展示 reward 系数、角色附近裁剪范围，并加入运动历史输入和
-仅训练者使用的实时调试面板。实现细节、完整 14 项 reward 表和裁剪几何见
+仅训练者使用的实时调试面板。实现细节、完整 15 项 reward 表和裁剪几何见
 [RL_TRAINING_DASHBOARD.md](RL_TRAINING_DASHBOARD.md)。
 
 - 旧 `single` 单帧档位和原有 checkpoint 保留；新增 `motion` 档位，输入为
@@ -346,9 +359,16 @@ RL 目录里的 `summary_*.json` 含击杀、干净击杀、掉血、无击杀�
   会逐 epoch 写入；live rollout 需显式 `--rl-debug-dir`。面板显示阶段、
   epoch/指标、输入尺寸与实测间隔、sample frames、以及三种 mode 的 reward
   系数表。
-- 当前 motion 历史帧定义为“相邻策略决策帧”；实测决策节奏约 0.42–0.51 s
-  （约 2–2.4 Hz），配置的 `action_interval=0.10` 只是按键保持下界。严格的
-  0.1 s 两帧需要独立高速采样器，此限制已在 dashboard 和文档中明确，不把
-  0.10 s 写成实测帧间隔。
-- 此基础设施改动不处理角色卡点，也不代表 RL 最终验收；角色仍需回到可战斗
-  层后才能继续实机评估和 motion PPO rollout。
+- 新增 `whiff_penalty`：攻击动作在最新画面射程内没有目标时扣分；balanced /
+  dodge / berserk 分别为 0.35 / 0.50 / 0.20。不能可靠读取逐刀伤害数字，
+  因此按最新 targets-in-range 做空挥惩罚，不是逐刀伤害确认。
+- Motion 实机采样新增 `RlConfig.history_interval`，默认 0.10 秒：动作前按
+  0.1 秒目标间隔抓取 T 帧，每帧重新定位玩家；最新帧同时用于 targets-in-range
+  和自动转向，避免额外抓帧造成假空击。`--rl-history-interval 0` 可回退决策帧。
+  60 秒实机 smoke 实测历史帧间隔约 0.107–0.111 秒。旧的 `single` 模型和
+  相邻决策帧 motion 模型仍保留。
+- 用户恢复角色后，13:11 启动了第一组高速 Motion balanced PPO：先用
+  `balanced_pickup_002` 升级得到的零历史通道 motion seed 采集 live rollout，
+  结束后自动运行 40 epochs PPO。该组尚未完成，最终验收仍未完成。
+- `scripts/rl_ppo_cycle.py` 把采集 + PPO 串成一条命令；用法见
+  `RL_TRAINING_DASHBOARD.md` 第 5 节。

@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
+import numpy as np
 import torch
 
 from bot.rl.actions import ACTION_NAMES, N_ACTIONS, KeyController
@@ -19,7 +20,7 @@ from bot.rl.data import RolloutRecorder
 from bot.rl.history import (history_input_channels, history_tier,
                             stack_history_frames)
 from bot.rl.model import aux_to_tensor, image_to_tensor, load_checkpoint
-from bot.rl.observation import make_rl_observation
+from bot.rl.observation import extract_local_crop, make_rl_observation
 from bot.rl.rewards import RewardTracker, validate_mode
 
 
@@ -29,6 +30,9 @@ class RlDecision:
     name: str
     logprob: float
     value: float
+    targets_in_range: int = 0
+    face_direction: int = 0
+    targets_reassessed: bool = False
 
 
 class RlCombatSession:
@@ -43,6 +47,8 @@ class RlCombatSession:
                  mode: str | None = None, record_dir: str | Path | None = None,
                  deterministic: bool = False, threads: int = 2,
                  debug_dir: str | Path | None = None,
+                 player_locator: Callable[[Any], tuple[float, float] | None] | None = None,
+                 target_analyzer: Callable[[Any, str], tuple[int, int] | None] | None = None,
                  log: Callable[[str], None] = print):
         torch.set_num_threads(max(1, int(threads)))
         self.io = io
@@ -72,6 +78,7 @@ class RlCombatSession:
             input_height=self.model.input_height,
             player_y_offset=config.player_y_offset,
             action_interval=config.action_interval,
+            history_interval=config.history_interval,
         )
         self.recorder = None
         self.record_dir = Path(record_dir) if record_dir else None
@@ -95,6 +102,10 @@ class RlCombatSession:
                     "input_channels": self.input_channels,
                     "history_frames": self.history_frames,
                     "history_tier": history_tier(self.history_frames),
+                    "history_interval_target_seconds": self.config.history_interval,
+                    "history_sampling": (
+                        "interval" if self.history_frames > 1
+                        and self.config.history_interval > 0 else "decision"),
                     "action_interval": self.config.action_interval,
                     "action_names": list(ACTION_NAMES),
                     "policy_path": str(self.policy_path),
@@ -120,6 +131,9 @@ class RlCombatSession:
         self.debug_dir = Path(debug_dir) if debug_dir else None
         self.status_writer = None
         self._debug_frames: list[dict[str, Any]] = []
+        self.player_locator = player_locator
+        self.target_analyzer = target_analyzer
+        self._last_capture_frame: Any = None
         self.occluded_steps = 0
         self.total_action_steps = 0
         self._last_logged = 0
@@ -136,11 +150,13 @@ class RlCombatSession:
                 self.status_writer = None
         self.log_callback(
             "RL combat session loaded: mode=%s checkpoint=%s "
-            "crop=%dx%d input=%dx%d history=%d (%s) deterministic=%s"
+            "crop=%dx%d input=%dx%d history=%d (%s) history_interval=%.3f "
+            "deterministic=%s"
             % (self.mode, self.checkpoint_mode, self.config.crop_width,
                self.config.crop_height, self.config.input_width,
                self.config.input_height, self.history_frames,
-               history_tier(self.history_frames), self.deterministic)
+               history_tier(self.history_frames),
+               self.config.history_interval, self.deterministic)
         )
 
     # --------------------------------------------------------------- debugging
@@ -160,7 +176,7 @@ class RlCombatSession:
                 self.model, self.config,
                 history_frames=self.history_frames,
                 interval_note=(
-                    "measured between consecutive policy observations; "
+                    "measured between consecutive motion-history frames; "
                     "action_interval is the minimum key-hold time"
                 ),
             ),
@@ -215,7 +231,7 @@ class RlCombatSession:
                 history_frames=self.history_frames,
                 measured_interval=self._history_interval_mean(),
                 interval_note=(
-                    "measured between consecutive policy observations; "
+                    "measured between consecutive motion-history frames; "
                     "action_interval is the minimum key-hold time"
                 ),
             ),
@@ -244,6 +260,52 @@ class RlCombatSession:
     def has_pending(self) -> bool:
         return self.pending is not None
 
+    def _capture_interval_history(self, player: tuple[float, float]
+                                  ) -> tuple[list[Any], list[float]] | None:
+        """Capture a short, evenly spaced history inside the game window.
+
+        The first frame is taken immediately and the last frame becomes the
+        policy's current observation.  This is deliberately a system-side
+        sampling decision: the model still receives only past/current frames
+        and outputs only its next action.
+        """
+        if self.history_frames <= 1 or self.config.history_interval <= 0:
+            return None
+        capture = getattr(self.io, "capture", None)
+        if capture is None:
+            return None
+        frames: list[Any] = []
+        timestamps: list[float] = []
+        start = time.monotonic()
+        for index in range(self.history_frames):
+            if index:
+                target = start + index * float(self.config.history_interval)
+                delay = target - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+            try:
+                try:
+                    frame = capture(focus=False)
+                except TypeError:
+                    frame = capture()
+                center = player
+                if self.player_locator is not None:
+                    try:
+                        located = self.player_locator(np.asarray(frame))
+                    except Exception:
+                        located = None
+                    if located is not None:
+                        center = located
+                image = extract_local_crop(frame, center, self.config)
+            except Exception:
+                return None
+            frames.append(image)
+            timestamps.append(time.time())
+            self._last_capture_frame = frame
+        if len(frames) != self.history_frames:
+            return None
+        return frames, timestamps
+
     def choose_action(self, frame: Any, obs: Any, *,
                       targets_in_range: int = 0,
                       player_xy: tuple[float, float] | None = None,
@@ -271,7 +333,20 @@ class RlCombatSession:
             n_actions=N_ACTIONS,
             config=self.config,
         )
-        if self.history_frames > 1:
+        fast_history = self._capture_interval_history(player)
+        if fast_history is not None:
+            raw_frames, raw_times = fast_history
+            self._history_images.clear()
+            self._history_images.extend(raw_frames)
+            self._history_times.clear()
+            self._history_times.extend(raw_times)
+            for index in range(1, len(raw_times)):
+                delta = max(0.0, raw_times[index] - raw_times[index - 1])
+                if 0.0 < delta < 30.0:
+                    self._history_deltas.append(delta)
+            model_image = stack_history_frames(
+                raw_frames, self.history_frames)
+        elif self.history_frames > 1:
             if self._history_times:
                 delta = max(0.0, float(local.timestamp) - self._history_times[-1])
                 if 0.0 < delta < 30.0:
@@ -291,6 +366,22 @@ class RlCombatSession:
         action_id, logprob, value = self.model.act(
             image_tensor, aux_tensor, deterministic=self.deterministic)
         name = ACTION_NAMES[action_id]
+        reassessed_targets = int(targets_in_range)
+        face_direction = 0
+        targets_reassessed = False
+        if (fast_history is not None and self.target_analyzer is not None
+                and self._last_capture_frame is not None):
+            try:
+                analysed = self.target_analyzer(self._last_capture_frame, name)
+            except Exception:
+                analysed = None
+            if analysed is not None:
+                try:
+                    reassessed_targets = int(analysed[0])
+                    face_direction = int(analysed[1])
+                    targets_reassessed = True
+                except (TypeError, ValueError, IndexError):
+                    pass
         self.total_action_steps += 1
         if not player_visible:
             self.occluded_steps += 1
@@ -305,13 +396,18 @@ class RlCombatSession:
             "mp": int(getattr(obs, "mp", 0)),
             "exp": float(getattr(obs, "exp", 0.0)),
             "dot": getattr(obs, "dot", None),
-            "targets_in_range": int(targets_in_range),
+            "targets_in_range": int(reassessed_targets),
             "occluded": not bool(player_visible),
             "chosen_at": time.time(),
         }
         self.prev_action = int(action_id)
-        return RlDecision(action_id=int(action_id), name=name,
-                          logprob=float(logprob), value=float(value))
+        return RlDecision(
+            action_id=int(action_id), name=name,
+            logprob=float(logprob), value=float(value),
+            targets_in_range=int(reassessed_targets),
+            face_direction=int(face_direction),
+            targets_reassessed=bool(targets_reassessed),
+        )
 
     def begin_step(self, obs: Any, now: float, *,
                    pickups: int = 0) -> float | None:
@@ -373,21 +469,23 @@ class RlCombatSession:
             parts = self.last_reward_parts
             self.log_callback(
                 "RL %s steps=%d reward=%.3f parts(no_kill=%.3f clean=%.3f "
-                "engage=%.3f pickup=%.3f) kills=%d clean_kills=%d hp_lost=%.1f "
-                "pickups=%d pickup_attempts=%d occluded_pickup_attempts=%d"
+                "engage=%.3f pickup=%.3f whiff=%.3f) kills=%d clean_kills=%d "
+                "hp_lost=%.1f whiff_steps=%d pickups=%d pickup_attempts=%d "
+                "occluded_pickup_attempts=%d"
                 % (self.mode, self.total_transitions, self.last_reward,
                    parts.get("no_kill_penalty", 0.0),
                    parts.get("clean_kill_bonus", 0.0),
                    parts.get("engage_bonus", 0.0),
                    parts.get("pickup_bonus", 0.0),
+                   parts.get("whiff_penalty", 0.0),
                    stats["kills"], stats["clean_kills"],
-                   stats["hp_lost"], stats["pickups"],
+                   stats["hp_lost"], stats["whiff_steps"], stats["pickups"],
                    stats["pickup_attempts"],
                    stats["occlusion_pickup_attempts"])
             )
         if self.status_writer is not None:
             if (self.total_transitions == 1
-                    or self.total_transitions - self._last_debug_transition >= 100):
+                    or self.total_transitions - self._last_debug_transition >= 25):
                 self._last_debug_transition = self.total_transitions
                 try:
                     self._publish_debug()
@@ -475,9 +573,13 @@ class RlCombatSession:
             "input_channels": self.input_channels,
             "history_frames": self.history_frames,
             "history_tier": history_tier(self.history_frames),
+            "history_interval_target_seconds": self.config.history_interval,
+            "history_sampling": (
+                "interval" if self.history_frames > 1
+                and self.config.history_interval > 0 else "decision"),
             "history_interval_seconds": self._history_interval_mean(),
             "history_interval_note": (
-                "mean time between consecutive policy observations; "
+                "mean time between consecutive motion-history frames; "
                 "action_interval is the minimum key-hold time"
             ),
             "crop_width": self.config.crop_width,
@@ -516,11 +618,14 @@ class RlCombatSession:
         self.log_callback(
             "RL session closed: mode=%s transitions=%d episodes=%d total_reward=%.2f "
             "kills=%d clean_kills=%d hp_lost=%.1f no_kill_penalty=%.2f "
-            "pickups=%d pickup_attempts=%d occluded_steps=%d"
+            "whiff_steps=%d whiff_penalty=%.2f pickups=%d pickup_attempts=%d "
+            "occluded_steps=%d"
             % (self.mode, self.total_transitions, self.episodes, self.total_reward,
                self.tracker.stats["kills"], self.tracker.stats["clean_kills"],
                self.tracker.stats["hp_lost"],
                self.tracker.stats["no_kill_penalty_total"],
+               self.tracker.stats["whiff_steps"],
+               self.tracker.stats["whiff_penalty_total"],
                self.tracker.stats["pickups"],
                self.tracker.stats["pickup_attempts"],
                self.occluded_steps)

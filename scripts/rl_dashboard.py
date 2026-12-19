@@ -87,7 +87,7 @@ def _decorate_status(payload: dict | None, source: str,
         status["_age_seconds"] = _status_age(payload)
     status["_stale"] = bool(
         status.get("status") == "running"
-        and (status.get("_age_seconds") or 0.0) > 30.0)
+        and (status.get("_age_seconds") or 0.0) > 120.0)
     return status
 
 
@@ -122,6 +122,8 @@ def _defaults_payload() -> dict:
         "input_width": int(cfg.input_width),
         "input_height": int(cfg.input_height),
         "action_interval": float(cfg.action_interval),
+        "history_interval_target_seconds": float(cfg.history_interval),
+        "history_sampling": "decision",
         "history_frames": 1,
         "history_tier": history_tier(1),
         "tier_labels": {

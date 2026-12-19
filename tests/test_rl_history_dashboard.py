@@ -75,6 +75,7 @@ def test_history_model_roundtrip_and_warm_start(tmp_path):
         upgraded.conv[0].weight[:, -3:, :, :],
         single.conv[0].weight,
     )
+    assert torch.count_nonzero(upgraded.conv[0].weight[:, :-3, :, :]) == 0
 
 
 def test_bc_motion_tier_reconstructs_history():
@@ -200,6 +201,59 @@ def test_rl_session_debug_status_includes_history_frames(tmp_path):
                for item in status["frames"])
 
 
+def test_rl_session_fast_history_capture_uses_interval(tmp_path):
+    from bot.rl.config import RlConfig
+    from bot.rl.runtime import RlCombatSession
+
+    class CaptureIO:
+        def __init__(self):
+            self.captures = 0
+            self.key_events = []
+
+        def key_down(self, key):
+            self.key_events.append(("down", key))
+
+        def key_up(self, key):
+            self.key_events.append(("up", key))
+
+        def tap(self, key, duration=0.0, settle=0.0):
+            self.key_events.append(("tap", key))
+
+        def capture(self, focus=False):
+            self.captures += 1
+            image = np.zeros((480, 640, 3), dtype=np.uint8)
+            image[:, :, 0] = 40 + self.captures * 20
+            return image
+
+    config = RlConfig(history_interval=0.01)
+    io = CaptureIO()
+    model = SmallActorCritic(history_frames=2)
+    checkpoint = save_checkpoint(tmp_path / "motion.pt", model, mode="balanced")
+    session = RlCombatSession(
+        policy_path=checkpoint, config=config, io=io, mode="balanced",
+        record_dir=None, deterministic=False, threads=1,
+        target_analyzer=lambda _frame, _name: (2, 1),
+        log=lambda _message: None,
+    )
+    frame = np.zeros((config.crop_height, config.crop_width, 3), dtype=np.uint8)
+    player = (config.crop_width / 2,
+              config.crop_height / 2 - config.player_y_offset)
+    obs = SimpleNamespace(player=player, hp=100, mp=100, exp=10.0)
+    decision = session.choose_action(frame, obs)
+    assert decision is not None
+    assert decision.targets_reassessed is True
+    assert decision.targets_in_range == 2
+    assert decision.face_direction == 1
+    assert io.captures == 2
+    assert len(session._history_images) == 2
+    assert session.pending is not None
+    assert session.pending["image"].shape[-1] == 6
+    assert session.pending["targets_in_range"] == 2
+    assert session._history_deltas
+    session.end_episode()
+    session.close()
+
+
 def test_dashboard_snapshot_contains_rewards_and_status(tmp_path):
     from scripts.rl_dashboard import build_snapshot
 
@@ -231,12 +285,13 @@ def test_dashboard_snapshot_contains_rewards_and_status(tmp_path):
     assert snapshot["training"]["frames"][0]["url"].startswith(
         "/frame/training/")
     terms = snapshot["rewards"]["terms"]
-    assert len(terms) == 14
+    assert len(terms) == 15
     assert {item["key"] for item in terms} == {
         "hp_loss", "exp_gain", "time", "level_up", "death",
         "no_kill_grace", "no_kill_rate", "no_kill_accel",
         "engage_bonus", "clean_engage_bonus", "clean_kill_bonus",
-        "move_cost", "pickup_bonus", "occlusion_pickup_bonus",
+        "whiff_penalty", "move_cost", "pickup_bonus",
+        "occlusion_pickup_bonus",
     }
     balanced = next(m for m in snapshot["rewards"]["modes"]
                     if m["name"] == "balanced")

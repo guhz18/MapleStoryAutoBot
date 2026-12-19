@@ -86,6 +86,10 @@ def input_payload(model: SmallActorCritic, config: RlConfig, *,
         "history_frames": frames,
         "history_tier": history_tier(frames),
         "action_interval": float(config.action_interval),
+        "history_interval_target_seconds": float(config.history_interval),
+        "history_sampling": (
+            "interval" if frames > 1 and config.history_interval > 0
+            else "decision"),
     }
     if measured_interval is not None:
         payload["history_interval_seconds"] = float(measured_interval)

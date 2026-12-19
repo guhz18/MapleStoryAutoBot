@@ -114,6 +114,10 @@ def main() -> int:
                     "player_y_offset", DEFAULT_RL_CONFIG.player_y_offset))),
             action_interval=float(episodes[0].metadata.get(
                 "action_interval", DEFAULT_RL_CONFIG.action_interval)),
+            history_interval=float(episodes[0].metadata.get(
+                "history_interval_target_seconds",
+                payload.get("rl_config", {}).get(
+                    "history_interval_target_seconds", 0.0))),
         )
         frames = frame_entries_from_sample(
             episodes[0], model.history_frames, debug_dir,
@@ -197,6 +201,11 @@ def main() -> int:
             "input_channels": model.input_channels,
             "history_frames": model.history_frames,
             "history_tier": history_tier(model.history_frames),
+            "history_interval_target_seconds": float(
+                episodes[0].metadata.get(
+                    "history_interval_target_seconds",
+                    payload.get("rl_config", {}).get(
+                        "history_interval_target_seconds", 0.0))),
             "crop_width": episodes[0].metadata.get(
                 "crop_width", payload.get("rl_config", {}).get("crop_width", 640)),
             "crop_height": episodes[0].metadata.get(

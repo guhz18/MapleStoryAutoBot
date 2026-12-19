@@ -55,7 +55,9 @@ def find_player_dot(img: Image.Image | np.ndarray) -> tuple[float, float]:
         if best is None or area > best[0]:
             best = (area, x0 + float(cx), y0 + float(cy))
     if best is None:
-        raise RuntimeError("player minimap dot not found")
+        raise RuntimeError(
+            "player minimap dot not found; expand the minimap with + "
+            "until the full map (location header + map body) is visible")
     return best[1], best[2]
 
 

@@ -19,6 +19,8 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 try:
@@ -82,6 +84,8 @@ def rl_config_from_args(args: argparse.Namespace) -> RlConfig:
                                     DEFAULT_RL_CONFIG.player_y_offset)),
         action_interval=float(getattr(args, "rl_interval",
                                       DEFAULT_RL_CONFIG.action_interval)),
+        history_interval=float(getattr(args, "rl_history_interval",
+                                       DEFAULT_RL_CONFIG.history_interval)),
     )
 LOOT_SWEEP_BURST = 12
 LOOT_SWEEP_AIR_BURST = 6
@@ -326,6 +330,8 @@ class LiveBot:
                 deterministic=bool(getattr(args, "rl_deterministic", False)),
                 threads=int(getattr(args, "rl_threads", 2)),
                 debug_dir=getattr(args, "rl_debug_dir", None),
+                player_locator=getattr(self.v, "find_player", None),
+                target_analyzer=self.rl_target_analysis,
                 log=self.log,
             )
             from bot.rl.pickup_feedback import PickupFeedback
@@ -584,6 +590,31 @@ class LiveBot:
         if dx > 1.0:
             return 1
         return 0
+
+    def rl_target_analysis(self, frame: Any, action_name: str
+                           ) -> tuple[int, int] | None:
+        """Recompute target range/facing on the latest high-frequency frame.
+
+        With interval history the policy image can be newer than the main
+        observation.  Using the same fresh frame for in-range targets and
+        auto-face prevents false miss penalties and stale attack turns.
+        """
+        try:
+            arr = np.asarray(frame)
+            player = self.v.find_player(arr)
+            if player is None:
+                player = self.last_player_xy
+            if player is None:
+                return None
+            monsters = self.v.find_monsters(arr)
+            window = SimpleNamespace(player=player)
+            same = self.model.same_floor(window, monsters)
+            in_range = [m for m in same if m["dist"] <= self.model.attack_range]
+            face = self.rl_attack_face_direction(
+                same, action_name) if in_range else 0
+            return len(in_range), face
+        except Exception:
+            return None
 
     def rl_fallback_player(self, obs: Observation, now: float) -> tuple[float, float] | None:
         """Return a short-lived last-known player center for an occluded frame."""
@@ -2268,7 +2299,11 @@ class LiveBot:
                                 and decision.name.startswith(
                                     ("normal_attack_", "strong_attack_",
                                      "group_attack_"))):
-                            face = self.rl_attack_face_direction(same, decision.name)
+                            if getattr(decision, "targets_reassessed", False):
+                                face = int(decision.face_direction)
+                            else:
+                                face = self.rl_attack_face_direction(
+                                    same, decision.name)
                         try:
                             if face and face != self.facing:
                                 session.face_direction(face)
@@ -2379,6 +2414,10 @@ def parse_args() -> argparse.Namespace:
                     help="minimum action-key hold pace while RL controls local "
                          "combat; actual observation cadence is also limited "
                          "by capture/OCR/action playback")
+    ap.add_argument("--rl-history-interval", type=float,
+                    default=DEFAULT_RL_CONFIG.history_interval,
+                    help="target seconds between motion-history frames; "
+                         "0 uses previous decision frames instead of high-frequency capture")
     ap.add_argument("--rl-record-dir", default=None,
                     help="record RL transitions (images, actions, rewards) for training")
     ap.add_argument("--rl-debug-dir", default=None,

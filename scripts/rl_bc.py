@@ -124,6 +124,8 @@ def main() -> int:
                 "player_y_offset", DEFAULT_RL_CONFIG.player_y_offset)),
             action_interval=float(metadata.get(
                 "action_interval", DEFAULT_RL_CONFIG.action_interval)),
+            history_interval=float(metadata.get(
+                "history_interval_target_seconds", 0.0)),
         )
         frames = frame_entries_from_sample(
             first, model.history_frames, debug_dir, "training_" + run_id)
@@ -210,6 +212,8 @@ def main() -> int:
             "input_channels": model.input_channels,
             "history_frames": model.history_frames,
             "history_tier": history_tier(model.history_frames),
+            "history_interval_target_seconds": float(metadata.get(
+                "history_interval_target_seconds", 0.0)),
             "crop_width": int(metadata.get("crop_width", DEFAULT_RL_CONFIG.crop_width)),
             "crop_height": int(metadata.get("crop_height", DEFAULT_RL_CONFIG.crop_height)),
             "player_y_offset": int(metadata.get("player_y_offset",

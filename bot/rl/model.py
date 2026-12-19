@@ -215,7 +215,9 @@ def inflate_history_model(model: SmallActorCritic,
     new_state = upgraded.state_dict()
     for name, old_value in old_state.items():
         if name == "conv.0.weight":
-            target_value = new_state[name].clone()
+            # History slices must start at zero so the upgraded policy
+            # initially behaves exactly like the single-frame checkpoint.
+            target_value = torch.zeros_like(new_state[name])
             target_value[:, -3:, :, :] = old_value
             new_state[name] = target_value
         else:

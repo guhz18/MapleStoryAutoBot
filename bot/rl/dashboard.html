@@ -245,6 +245,9 @@ function inputSection(data) {
     history_frames: input.history_frames ?? defaults.history_frames ?? 1,
     history_tier: input.history_tier || "single",
     action_interval: input.action_interval ?? defaults.action_interval,
+    history_interval_target_seconds: input.history_interval_target_seconds ??
+      defaults.history_interval_target_seconds,
+    history_sampling: input.history_sampling || defaults.history_sampling || "—",
     history_interval_seconds: input.history_interval_seconds,
     history_interval_note: input.history_interval_note || "",
   };
@@ -261,6 +264,8 @@ function inputSection(data) {
     : (live !== undefined
         ? "最近 live rollout"
         : (calibration?.seconds !== undefined ? "最近 rollout 实测（旧记录）" : "—"));
+  const usingCalibration = result.history_interval_seconds === undefined
+    && live === undefined && calibration?.seconds !== undefined;
   const frames = (cur?.frames || []).filter((f) => f.available !== false);
   const gallery = frames.length ? ('<div class="frames">' + frames.map((f) => {
     const img = '<img loading="lazy" src="' + esc(f.url) + '?v=' + encodeURIComponent(f.mtime || "") + '" alt="' + esc(f.label) + '">';
@@ -275,10 +280,12 @@ function inputSection(data) {
     '<div class="row"><div class="k">stacked input</div><div class="v big">' + esc(stacked) + '</div><div class="note">' + esc(frameCount) + ' frame · 3×' + esc(frameCount) + ' channels</div></div>' +
     '<div class="row"><div class="k">history tier</div><div class="v">' + esc(result.history_tier) + ' / ' + esc(frameCount) + ' frame(s)</div><div class="note">单帧低阶保留；≥2 帧为 motion 高阶</div></div>' +
     '<div class="row"><div class="k">action / decision interval</div><div class="v">' + esc(num(result.action_interval, 2)) + ' s</div><div class="note">配置的动作保持下界；不是自动测得的观测间隔</div></div>' +
-    '<div class="row"><div class="k">history frame interval</div><div class="v ' + (measured !== undefined && measured !== null ? "good" : "warn") + '">' + esc(measured !== undefined && measured !== null ? num(measured, 3) + " s" : "—") + '</div><div class="note">' + esc(intervalSource) + '；' + esc(result.history_interval_note || "由训练/rollout 状态提供") +
-    (calibration?.source ? '<br>' + esc(calibration.source) : '') + '</div></div>' +
+    '<div class="row"><div class="k">history frame interval</div><div class="v ' + (measured !== undefined && measured !== null ? "good" : "warn") + '">' + esc(measured !== undefined && measured !== null ? num(measured, 3) + " s" : "—") + '</div><div class="note">target ' +
+    esc(result.history_interval_target_seconds !== undefined && result.history_interval_target_seconds !== null ? num(result.history_interval_target_seconds, 3) + " s" : "—") +
+    ' · sampling ' + esc(result.history_sampling) + ' · ' + esc(intervalSource) + '；' + esc(result.history_interval_note || "由训练/rollout 状态提供") +
+    (usingCalibration && calibration?.source ? '<br>' + esc(calibration.source) : '') + '</div></div>' +
     '</div>' +
-    '<div class="note">当前实现：history 帧是相邻的策略观测（决策节奏）；若要做严格 0.1s 采样，需要独立高速帧采样器——本面板会把真实间隔直接显示出来，不把配置值当实测值。</div>' +
+    '<div class="note">Motion 档位支持两种采样：target &gt; 0 时在决策前按固定间隔抓取 T 帧（当前实机默认 0.10s）；target = 0 时使用相邻历史决策帧。面板同时显示目标与实测值，不把配置值当实测值。</div>' +
     '<div class="note">图像之外还有 16 维 aux：hp/100、mp/100、上一动作 one-hot；模型输出仍是当前动作，不输出历史偏移或出手时机。</div>' +
     gallery + '</section>';
 }
@@ -346,6 +353,8 @@ function rolloutCard(data) {
     pickups: tracker.pickups,
     pickup_attempts: tracker.pickup_attempts,
     occlusion_pickup_attempts: tracker.occlusion_pickup_attempts,
+    whiff_steps: tracker.whiff_steps,
+    whiff_penalty_total: tracker.whiff_penalty_total,
     total_reward: status.total_reward,
     last_reward: status.last_reward,
   };

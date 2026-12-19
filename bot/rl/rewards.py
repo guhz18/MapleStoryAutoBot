@@ -23,6 +23,7 @@ class RewardWeights:
     engage_bonus: float
     clean_engage_bonus: float
     clean_kill_bonus: float
+    whiff_penalty: float
     move_cost: float
     pickup_bonus: float
     occlusion_pickup_bonus: float
@@ -42,7 +43,7 @@ REWARD_TERM_ORDER = (
     "hp_loss", "exp_gain", "time", "level_up", "death",
     "no_kill_grace", "no_kill_rate", "no_kill_accel",
     "engage_bonus", "clean_engage_bonus", "clean_kill_bonus",
-    "move_cost", "pickup_bonus", "occlusion_pickup_bonus",
+    "whiff_penalty", "move_cost", "pickup_bonus", "occlusion_pickup_bonus",
 )
 REWARD_TERM_LABELS = {
     "hp_loss": "HP 损失",
@@ -56,6 +57,7 @@ REWARD_TERM_LABELS = {
     "engage_bonus": "交战",
     "clean_engage_bonus": "无伤交战",
     "clean_kill_bonus": "无伤进度",
+    "whiff_penalty": "空击",
     "move_cost": "移动代价",
     "pickup_bonus": "拾取",
     "occlusion_pickup_bonus": "遮挡拾取",
@@ -72,6 +74,7 @@ REWARD_TERM_NOTES = {
     "engage_bonus": "攻击动作且射程内有目标时，每步奖励",
     "clean_engage_bonus": "上述交战决策本步未掉血时的额外奖励",
     "clean_kill_bonus": "从上次进度以来未掉血且再次取得进度时的奖励",
+    "whiff_penalty": "攻击动作但射程内没有目标时的惩罚",
     "move_cost": "按小地图玩家点位移距离计算的移动代价",
     "pickup_bonus": "每次检测到成功拾取的奖励",
     "occlusion_pickup_bonus": "玩家被遮挡时发出拾取动作的每步奖励",
@@ -79,7 +82,7 @@ REWARD_TERM_NOTES = {
 REWARD_FORMULA = (
     "r = exp_gain w_exp - hp_loss w_hp - dt w_time "
     "+ level_up w_level - death w_death "
-    "- no_kill_penalty + clean_kill_bonus + engage_bonus "
+    "- no_kill_penalty + clean_kill_bonus + engage_bonus - whiff_penalty "
     "- route_cost + pickup_bonus + occlusion_pickup_bonus"
 )
 
@@ -98,16 +101,19 @@ MODE_WEIGHTS = {
         hp_loss=1.8, exp_gain=2.0, time=0.04, level_up=25.0, death=150.0,
         no_kill_grace=7.0, no_kill_rate=0.00175, no_kill_accel=0.00006,
         engage_bonus=0.002, clean_engage_bonus=0.007, clean_kill_bonus=3.5,
+        whiff_penalty=0.50,
         move_cost=0.006, pickup_bonus=0.25, occlusion_pickup_bonus=0.15),
     MODE_BERSERK: RewardWeights(
         hp_loss=0.10, exp_gain=3.5, time=0.12, level_up=40.0, death=60.0,
         no_kill_grace=6.0, no_kill_rate=0.002, no_kill_accel=0.00006,
         engage_bonus=0.002, clean_engage_bonus=0.0, clean_kill_bonus=1.0,
+        whiff_penalty=0.20,
         move_cost=0.010, pickup_bonus=0.20, occlusion_pickup_bonus=0.10),
     MODE_BALANCED: RewardWeights(
         hp_loss=0.8, exp_gain=2.5, time=0.05, level_up=30.0, death=100.0,
         no_kill_grace=7.0, no_kill_rate=0.0015, no_kill_accel=0.00005,
         engage_bonus=0.002, clean_engage_bonus=0.005, clean_kill_bonus=2.5,
+        whiff_penalty=0.35,
         move_cost=0.008, pickup_bonus=0.25, occlusion_pickup_bonus=0.15),
 }
 
@@ -194,6 +200,8 @@ class RewardTracker:
             "hp_lost": 0.0,
             "exp_gain_total": 0.0,
             "no_kill_penalty_total": 0.0,
+            "whiff_steps": 0,
+            "whiff_penalty_total": 0.0,
             "moved": 0.0,
             "route_cost_total": 0.0,
             "pickups": 0,
@@ -255,6 +263,10 @@ class RewardTracker:
             if hp_loss <= 0.0:
                 engage_bonus += w.clean_engage_bonus
                 self.stats["clean_engage_steps"] += 1
+        whiff_penalty = 0.0
+        if attacking and targets_in_range <= 0:
+            whiff_penalty = float(w.whiff_penalty)
+            self.stats["whiff_steps"] += 1
 
         moved = max(0.0, float(moved_distance))
         route_cost = w.move_cost * moved
@@ -267,10 +279,12 @@ class RewardTracker:
 
         reward = (
             base - no_kill_penalty + clean_kill_bonus + engage_bonus
+            - whiff_penalty
             - route_cost + pickup_bonus + occlusion_pickup_bonus
         )
         self.stats["steps"] += 1
         self.stats["no_kill_penalty_total"] += no_kill_penalty
+        self.stats["whiff_penalty_total"] += whiff_penalty
         self.stats["moved"] += moved
         self.stats["route_cost_total"] += route_cost
         self.stats["pickups"] += pickup_count
@@ -281,6 +295,7 @@ class RewardTracker:
             "no_kill_penalty": float(no_kill_penalty),
             "clean_kill_bonus": float(clean_kill_bonus),
             "engage_bonus": float(engage_bonus),
+            "whiff_penalty": float(whiff_penalty),
             "route_cost": float(route_cost),
             "pickup_bonus": float(pickup_bonus),
             "occlusion_pickup_bonus": float(occlusion_pickup_bonus),
