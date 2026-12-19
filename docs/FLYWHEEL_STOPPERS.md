@@ -109,3 +109,29 @@ earlier fixes.  Cycle 6 was the off-screen/rope failure above.  The character
 is back on the hidden-map third floor.  The next training run uses the new
 27-action combo space and the Dodge-master rewards documented in
 `RL_COMBOS.md`; tests: 145 passed.
+
+## 10. Dodge cycle 7: a rope-clinging policy idled for 120 seconds
+
+- The Dodge wheel completed cycles 1-6 (PPO001-PPO007), including eight
+  progress events in cycle 1, but cycle 6 accepted PPO007 even though the
+  live run ended with `live bot stopped: stationary recovery failed`.
+- The next cycle's policy sat at dot `(109.04, 179.19)` hanging on the x=109
+  ground rope, selected pickup actions for the whole rollout, had zero
+  attacks/progress, and R2 floor climbs failed.  The third consecutive
+  quality rejection stopped the wheel.
+- Fixes:
+  - `on_ground_rope()` recognizes the rope top inside the third-floor y band.
+  - Both startup and the live loop climb the rope before RL is allowed to
+    idle; recovery-only verifies the result live at 06:23 (`recover-only
+    complete on third at dot=(109.0,174.5)`).
+  - `_scan_live_log()` now records an abnormal stop such as
+    `stationary recovery failed`, and the quality gate rejects that cycle.
+  - After repeated live/quality failures the flywheel rolls back through
+    earlier accepted checkpoints (and finally the initial warm-start
+    checkpoint) instead of stopping for review.
+
+## Latest state (2026-12-20 06:25)
+
+The Dodge wheel is resuming from the last accepted pre-collapse policy
+PPO006 after the rope fix; PPO007 remains in history.  New checkpoints are
+PPO011 onward.  Tests: 149 passed.
