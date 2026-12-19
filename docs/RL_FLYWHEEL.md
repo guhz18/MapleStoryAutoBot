@@ -76,7 +76,9 @@ switch failed` 不多于 1 次。被拒绝的 checkpoint 保留原文件并写�
   1415，PPO `value_loss=390.78`；`balanced_motion_ppo_004.pt` 已判定
   拒绝并写入拒绝标记，状态回滚到 `balanced_motion_ppo_003.pt`。
 - 第 2 轮刚启动就检测到测谎，自动求解器失败（`outcome=failed`），角色进入
-  Truth Booth；飞轮按安全规则停止在 `needs_review`，未再自动启动。
+  Truth Booth；倒计时结束后游戏弹出第二次账号警告：
+  “使用测谎仪后 发现你使用过非法程序。再次被发现你会被封闭账号。”
+  角色被送到废弃都市。飞轮按安全规则停止在 `needs_review`，未再自动启动。
 - 状态文件：
   `bot/rl_models/runtime/flywheel_balanced_state.json`
 - 日志：
