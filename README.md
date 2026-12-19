@@ -100,7 +100,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\oneclick.ps1
 .\.venv\Scripts\python.exe .\scripts\build_release.py
 ```
 
-当前仓库包含 124 项可离线运行的测试（其中 RL 的模型/PPO 测试需要 PyTorch；未安装时该测试模块自动跳过），重点覆盖策略、整层定时拾取／居中扫描范围／路过拾取、截图存储上限清理、共享阈值校验与运行中重载、键位与多 Buff 调度/文件热重载、RL 拾取/连续拾取动作与安全层禁用旧 Z 触发、遮挡回退、拾取回执 OCR 计数、药水时保留 RL episode、红药底层休息暂停 RL、测谎时释放 RL、RL 攻击目标朝向辅助、BC 单次拾取标签播种、专家标签迁移、motion 历史输入/单帧模型兼容、高速历史帧和目标复核、whiff 空击惩罚、HUD EXP 跳变防护、训练状态与 dashboard 数据、聊天设置校验/API 请求长度与密钥隔离、聊天 API／组队接受文本日志、普通聊天提取与组队邀请按钮检测、桥接器安全、控制面板数据格式、面板互斥与焦点保护、下跳／满血满魔休息、启动器文件和缺失模板时的启动保护。测谎求解器的离线/实机验证记录见 [docs/LIE_DETECTOR.md](docs/LIE_DETECTOR.md)；掉落物消失时间调研见 [docs/DROP_TIMING.md](docs/DROP_TIMING.md)；原始录屏、日志和截图不随仓库分发。
+当前仓库包含 129 项可离线运行的测试（其中 RL 的模型/PPO 测试需要 PyTorch；未安装时该测试模块自动跳过），重点覆盖策略、整层定时拾取／居中扫描范围／路过拾取、截图存储上限清理、共享阈值校验与运行中重载、键位与多 Buff 调度/文件热重载、RL 拾取/连续拾取动作与安全层禁用旧 Z 触发、遮挡回退、拾取回执 OCR 计数、药水时保留 RL episode、红药底层休息暂停 RL、测谎时释放 RL、RL 攻击目标朝向辅助、BC 单次拾取标签播种、专家标签迁移、motion 历史输入/单帧模型兼容、高速历史帧和目标复核、whiff 空击惩罚、HUD EXP 跳变防护、训练状态与 dashboard 数据、RL 自动飞轮的状态/指标/安全事件、聊天设置校验/API 请求长度与密钥隔离、聊天 API／组队接受文本日志、普通聊天提取与组队邀请按钮检测、桥接器安全、控制面板数据格式、面板互斥与焦点保护、下跳／满血满魔休息、启动器文件和缺失模板时的启动保护。测谎求解器的离线/实机验证记录见 [docs/LIE_DETECTOR.md](docs/LIE_DETECTOR.md)；自动训练飞轮见 [docs/RL_FLYWHEEL.md](docs/RL_FLYWHEEL.md)；掉落物消失时间调研见 [docs/DROP_TIMING.md](docs/DROP_TIMING.md)；原始录屏、日志和截图不随仓库分发。
 
 ## 仓库结构
 

@@ -381,6 +381,14 @@ RL 目录里的 `summary_*.json` 含击杀、干净击杀、掉血、无击杀�
   空击 134/1440（9.3%），得到 `balanced_motion_ppo_003.pt`（value loss 5.12）。
   PPO 002 降低了空击率，但进度/HP 未明显改善，仍未达到验收目标。第二组期间
   补药后增加药水延迟确认窗口，避免了上一组“红药耗尽”的误判；角色结束时又落在
-  右侧管道 ground-right 口袋，需要用户恢复到可战斗层后继续。PPO 003 尚未评估。
+  右侧管道 ground-right 口袋，已在后续恢复中处理。PPO 003 正在评估。
+- 右侧管道口袋和顶层恢复已接入自动脱困：apex-jump 尝试后仍失败时，用
+  `Esc → Enter → 方向键 → Enter` 切换频道，让角色重生在本地图顶部出生点，
+  再执行顶层下跳。新增 `--recover-only` 支持飞轮先恢复再重试。
+- `scripts/rl_flywheel.py` 已启动为持续循环：每轮 live rollout 30 分钟，
+  PPO 40 epochs，输出直接成为下一轮 policy；失败时先在同 rollout 上重试
+  PPO，再走 `--recover-only` 恢复。STOP/F9、失败测谎或账号警告会停下等待
+  人工确认。状态写入 `bot/rl_models/runtime/flywheel_balanced_state.json`，
+  面板新增 Flywheel 卡片。PPO 003 正在作为第一轮被评估。
 - `scripts/rl_ppo_cycle.py` 把采集 + PPO 串成一条命令；用法见
   `RL_TRAINING_DASHBOARD.md` 第 5 节。

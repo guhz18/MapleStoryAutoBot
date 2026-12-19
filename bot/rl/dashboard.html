@@ -306,6 +306,47 @@ function rewardsSection(data) {
     '<div class="table-wrap"><table>' + header + rows + '</table></div></section>';
 }
 
+function flywheelCard(data) {
+  const fw = data.flywheel;
+  if (!fw) return "";
+  const state = String(fw.status || "idle");
+  const chip = state.includes("running") ? "" :
+    (state === "needs_review" || state.startsWith("waiting") || state === "retry_wait") ? "warn" :
+    state === "cycle_limit_reached" ? "done" : "";
+  const m = fw.last_metrics || {};
+  const ev = fw.last_events || {};
+  const hist = Array.isArray(fw.history) ? fw.history.slice(-5).reverse() : [];
+  const rows = hist.map((row) => {
+    const mm = row.metrics || {};
+    return '<tr><td class="num">' + esc(row.cycle ?? "—") + '</td><td class="num">' + esc(mm.progress_events ?? "—") +
+      '</td><td class="num">' + esc(num(mm.exp_gain, 2)) + '</td><td class="num">' + esc(num(mm.hp_lost, 1)) +
+      '</td><td class="num">' + esc(num((mm.whiff_rate || 0) * 100, 1)) + '%</td><td class="small">' + esc(row.output || "—") + '</td></tr>';
+  }).join("");
+  const metrics = [
+    ["transitions", m.transitions], ["progress", m.progress_events],
+    ["EXP +", m.exp_gain], ["HP lost", m.hp_lost],
+    ["whiff rate", m.whiff_rate === undefined ? undefined : (m.whiff_rate * 100).toFixed(1) + "%"],
+    ["pickups", m.pickups],
+  ].map(([k, v]) => '<div class="metric"><div class="k">' + esc(k) + '</div><div class="v">' +
+    esc(v === undefined || v === null ? "—" : (typeof v === "number" ? num(v, 2) : v)) + '</div></div>').join("");
+  return '<section class="card"><h2>Flywheel / 自动飞轮 <span class="tag">' + esc(fw.mode || "—") +
+    '</span><span class="status-chip ' + chip + '">' + esc(state.toUpperCase()) + '</span></h2>' +
+    '<div class="sub">连续 live rollout → PPO → 下一轮；失败会先恢复角色位置再重试。cycle ' +
+    esc(fw.cycles_completed ?? 0) + ' completed · 当前 cycle ' + esc(fw.current_cycle ?? "—") +
+    ' · 连续失败 ' + esc(fw.consecutive_failures ?? 0) + '</div>' +
+    '<div class="metrics">' + metrics + '</div>' +
+    '<div class="kv" style="margin-top:12px">' +
+    '<div class="row"><div class="k">policy</div><div class="v small">' + esc(fw.current_policy || "—") + '</div></div>' +
+    '<div class="row"><div class="k">pending output</div><div class="v small">' + esc(fw.pending_output || "—") + '</div></div>' +
+    '<div class="row"><div class="k">recovery / safety</div><div class="v small">channel resets ' +
+    esc(ev.channel_resets ?? 0) + ' · 测谎 ' + esc(ev.lie_detector_detections ?? 0) +
+    ' · potions dry ' + esc(String(ev.potions_exhausted ?? false)) + '</div></div>' +
+    (fw.last_error ? '<div class="row"><div class="k">last error</div><div class="v small">' + esc(fw.last_error) + '</div></div>' : '') +
+    '</div>' +
+    (rows ? '<div class="table-wrap" style="margin-top:14px"><table><tr><th>cycle</th><th>progress</th><th>EXP +</th><th>HP lost</th><th>whiff</th><th>output</th></tr>' + rows + '</table></div>' : '') +
+    '</section>';
+}
+
 function trainingCard(data) {
   const status = data.training;
   if (!status) {
@@ -393,7 +434,7 @@ function render(data) {
   const html = stageBanner(data) +
     '<div class="grid">' +
       '<div>' + inputSection(data) + rewardsSection(data) + '</div>' +
-      '<div>' + trainingCard(data) + rolloutCard(data) + '</div>' +
+      '<div>' + flywheelCard(data) + trainingCard(data) + rolloutCard(data) + '</div>' +
     '</div>' + idleCommands();
   $("app").innerHTML = html;
   window.scrollTo(0, y);

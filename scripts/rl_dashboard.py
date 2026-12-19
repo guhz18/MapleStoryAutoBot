@@ -168,7 +168,20 @@ def _latest_observed_cadence(ttl: float = 15.0) -> dict | None:
     return result
 
 
-def build_snapshot(training_path: Path, rollout_path: Path) -> dict:
+def _flywheel_status(directory: Path) -> dict | None:
+    candidates = []
+    explicit = directory / "flywheel_status.json"
+    if explicit.is_file():
+        candidates.append(explicit)
+    candidates.extend(directory.glob("flywheel*_state.json"))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+    return _read_json(candidates[0])
+
+
+def build_snapshot(training_path: Path, rollout_path: Path,
+                   flywheel_path: Path | None = None) -> dict:
     training = _decorate_status(
         _read_json(training_path), "training", training_path)
     rollout = _decorate_status(
@@ -178,6 +191,10 @@ def build_snapshot(training_path: Path, rollout_path: Path) -> dict:
         for name, item in (("training", training), ("rollout", rollout))
         if item is not None
     ]
+    if flywheel_path is None:
+        flywheel = _flywheel_status(training_path.resolve().parent)
+    else:
+        flywheel = _read_json(flywheel_path)
     running = [item for item in candidates
                if item[2].get("status") == "running"]
     pool = running or candidates
@@ -187,6 +204,7 @@ def build_snapshot(training_path: Path, rollout_path: Path) -> dict:
         "current": current,
         "training": training,
         "rollout": rollout,
+        "flywheel": flywheel,
         "observed_cadence": _latest_observed_cadence(),
         "rewards": _reward_payload(),
         "defaults": _defaults_payload(),

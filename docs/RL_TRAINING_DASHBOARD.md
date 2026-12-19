@@ -272,3 +272,19 @@ value loss 偏高与上述离群奖励一致。已经加入 `MAX_PLAUSIBLE_EXP_G
   在 x≈147 的同一口袋会失败；已加入“先原地起跳、上升后再左移”的 apex-jump
   恢复分支，并把使用阈值限制在 x>120，避免再次越过 x≈109 的更深死角。
 - 面板的实时采集卡已增加空击率显示（`whiff_steps / (engage_steps + whiff_steps)`）。
+
+## 8. 自动飞轮与任意状态恢复
+
+`scripts/rl_flywheel.py` 已将单轮 `live → PPO` 训练变成持续循环；状态和
+失败恢复规则见 [RL_FLYWHEEL.md](RL_FLYWHEEL.md)。面板新增 Flywheel 卡片，
+显示当前 cycle、上一轮指标、失败次数、恢复事件和最近几轮输出。
+
+2026-12-19 18:01 开始从 `balanced_motion_ppo_003.pt` 启动飞轮。角色在
+启动时位于右侧管道口袋：
+
+- 新 apex-jump 恢复把角色从 x≈147.9 逐步移到 x≈122.5，再沿原有路径爬回
+  第三层；日志确认恢复到 `(109.0, 174.5)` 后正常开始 RL。
+- 更深的 x≈109 死角无法正常走出；兜底是键盘切频道重生：`Esc` → `Enter`
+  →方向键→`Enter` 会回到本图顶部出生点。实测成功。
+- 药水延迟确认窗口、HUD EXP 跳变防护、`--recover-only` 和飞轮重试都已
+  接上；主循环在 ground/top/未知位置恢复失败时都会尝试频道重生。

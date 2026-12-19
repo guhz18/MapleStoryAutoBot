@@ -1258,11 +1258,75 @@ class LiveBot:
             self.io.key_up("up")
         return d
 
-    def recover_from_ground(self) -> bool:
+    def channel_switch_to_spawn(self) -> bool:
+        """Last-resort position reset through the game's channel menu.
+
+        Some map pockets (notably the right-hand pipe pit in 坠落主义) have no
+        usable foothold or rope.  The map's spawn point is always a supported
+        platform, and switching to another channel respawns the character
+        there.  This uses keyboard-only navigation: Esc opens the game menu,
+        Enter opens 切换频道, one arrow selects a neighbouring channel, and
+        Enter confirms.  Try both directions so a character parked on
+        channel 1/30 is still moved.
+        """
+        self.release_ctrl()
+        self.io.ensure_stop_keys()
+        self.io.ensure_foreground(timeout=2.0)
+        self.log("recovery: no walkable route; switching channel to respawn at map spawn")
+        self.io.tap("escape", 0.08, 0.35)
+        time.sleep(0.2)
+        self.io.tap("enter", 0.08, 0.25)
+        time.sleep(1.0)
+        for direction in ("right", "left"):
+            self.io.tap(direction, 0.06, 0.15)
+            time.sleep(0.15)
+            self.io.tap("enter", 0.08, 0.2)
+            deadline = time.time() + 12.0
+            while time.time() < deadline:
+                time.sleep(0.25)
+                try:
+                    _img, obs = self.observe()
+                except LieDetectorDetected:
+                    raise
+                except Exception:
+                    # Channel loading removes the minimap/player dot briefly.
+                    continue
+                self.last_obs = obs
+                region = classify_region(obs.dot)
+                if region in ("top", "aframe") or classify_hunting_floor(obs.dot[1]) is not None:
+                    self.sitting = False
+                    self.log(f"channel switch reset complete at {tuple(round(v, 2) for v in obs.dot)}")
+                    return True
+            # The channel dialog usually remains open when the selected channel
+            # is already the current one (e.g. right-arrow at channel 30).
+            # Try the other direction; if the dialog closed after an error, the
+            # next key simply moves the character and the loop still looks for
+            # a spawn-position observation.
+        self.log("channel switch reset did not expose a spawn/huntable position")
+        return False
+
+    def reset_position_via_channel(self) -> bool:
+        """Channel switch + descend from the map spawn to a hunting floor."""
+        if not self.channel_switch_to_spawn():
+            return False
+        try:
+            img, obs = self.observe()
+        except LieDetectorDetected:
+            raise
+        except Exception as exc:
+            self.log(f"post-channel-switch observation failed: {type(exc).__name__}: {exc}")
+            return False
+        self.last_obs = obs
+        region = classify_region(obs.dot)
+        if region in ("top", "aframe"):
+            return self.descend_from_top()
+        return classify_hunting_floor(obs.dot[1]) is not None
+
+    def recover_from_ground(self, max_attempts: int = 12) -> bool:
         """Bring the character from any of the three ground steps back to the third floor."""
         self.release_ctrl()
         self.log("recovery: navigating from ground back to third floor")
-        for attempt in range(40):
+        for attempt in range(max_attempts):
             # Let any jump apex finish first; a momentary mid-air height must
             # never be mistaken for the ground-middle step.
             d, stable = self.stable_dot()
@@ -1415,7 +1479,9 @@ class LiveBot:
                 continue
             # Transient mid-air or unsupported point: wait for the landing.
             time.sleep(0.25)
-        self.log("recovery failed after multiple attempts")
+        self.log(f"ground recovery failed after {max_attempts} attempts; trying channel reset")
+        if self.channel_switch_to_spawn():
+            return self.descend_from_top()
         return False
 
     def drop_through_aframe(self) -> bool:
@@ -2010,10 +2076,26 @@ class LiveBot:
                 img, obs = self.observe()
                 self.last_obs = obs
                 initial_region = classify_region(obs.dot)
+            elif self.reset_position_via_channel():
+                img, obs = self.observe()
+                self.last_obs = obs
+                initial_region = classify_region(obs.dot)
+        if initial_region is None or classify_hunting_floor(obs.dot[1]) is None:
+            # The map entrance/rope can briefly leave the dot in an
+            # unclassified state.  One spawn reset is a safe, deterministic
+            # fallback before giving up on the rollout.
+            self.log(f"startup position {obs.dot} not huntable; trying channel reset")
+            if self.reset_position_via_channel():
+                img, obs = self.observe()
+                self.last_obs = obs
+                initial_region = classify_region(obs.dot)
         initial_floor = classify_hunting_floor(obs.dot[1])
         if initial_floor is None or initial_floor != initial_region:
             self.log(f"starting dot {obs.dot} is not on a huntable platform (region={initial_region}); aborting")
             return 2
+        if getattr(self.args, "recover_only", False):
+            self.log(f"recover-only complete on {initial_floor} at dot={tuple(round(v, 2) for v in obs.dot)}")
+            return 0
         self.floor = initial_floor
         self.floor_dwell_target = self.sample_floor_dwell()
         self.empty_switch_target = self.sample_empty_switch()
@@ -2117,8 +2199,11 @@ class LiveBot:
                     region = classify_region(obs.dot)
                 else:
                     shot = self.save_capture(img, f"descent_failed_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png")
-                    self.log(f"descent from top failed (dot={obs.dot}) ({shot}); stopping")
-                    self.stop_reason = "top descent failed"
+                    self.log(f"descent from top failed (dot={obs.dot}) ({shot}); trying channel reset")
+                    if self.reset_position_via_channel():
+                        self.log("channel reset after failed top descent succeeded; continuing")
+                        continue
+                    self.stop_reason = "top descent failed after channel reset"
                     break
             on_ground = region in GROUND_REGIONS
             new_floor = classify_hunting_floor(obs.dot[1])
@@ -2139,8 +2224,12 @@ class LiveBot:
                 self.floor_unknown_since = now
             elif now - self.floor_unknown_since > 2.0 and not self.dry_rest_mode:
                 shot = self.save_capture(img, f"offfloor_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png")
-                self.log(f"character left the supported floors (dot={obs.dot}, hp={obs.hp}); stopping ({shot})")
-                self.stop_reason = "left supported floor"
+                self.log(f"character left the supported floors (dot={obs.dot}, hp={obs.hp}) "
+                         f"({shot}); trying channel reset")
+                if self.reset_position_via_channel():
+                    self.log("channel reset after off-floor state succeeded; continuing")
+                    continue
+                self.stop_reason = "left supported floor after channel reset"
                 break
 
             self.last_obs = obs
@@ -2478,6 +2567,8 @@ def parse_args() -> argparse.Namespace:
                     help="PyTorch CPU threads for RL inference (default 2)")
     ap.add_argument("--seconds", type=float, default=0.0,
                     help="stop after N seconds (0 = run until STOP/F9)")
+    ap.add_argument("--recover-only", action="store_true",
+                    help="recover to a huntable floor and exit; do not start combat")
     ap.add_argument("--max-runtime", type=float, default=0.0)
     ap.add_argument("--dry", action="store_true", help="pretend all HP potions are gone")
     ap.add_argument("--hp-potion", type=int,

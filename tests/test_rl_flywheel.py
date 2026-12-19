@@ -1,0 +1,104 @@
+import importlib.util
+import json
+from pathlib import Path
+
+
+def _load_module():
+    path = Path(__file__).resolve().parents[1] / "scripts" / "rl_flywheel.py"
+    spec = importlib.util.spec_from_file_location("rl_flywheel_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_scan_live_log_flags_safety_and_recovery_events(tmp_path):
+    module = _load_module()
+    log = tmp_path / "live.log"
+    log.write_text(
+        "channel switch reset complete at dot=(128.5, 125.0)\n"
+        "potions look exhausted\n"
+        "HP potions look exhausted\n"
+        "lie detector attempt 1: outcome=completed detail=box gone\n"
+        "stop requested: F9\n",
+        encoding="utf-8",
+    )
+    result = module._scan_live_log(log)
+    assert result["channel_resets"] == 1
+    assert result["potions_exhausted"] is True
+    assert result["manual_stop"] is True
+    assert result["lie_detector_detections"] == 0
+    assert result["critical_warning"] is False
+
+
+def test_scan_live_log_marks_failed_lie_and_account_warning_critical(tmp_path):
+    module = _load_module()
+    log = tmp_path / "live.log"
+    log.write_text(
+        "lie detector attempt 1: outcome=failed detail=box still there\n"
+        "ACCOUNT WARNING: illegal program detected\n",
+        encoding="utf-8",
+    )
+    result = module._scan_live_log(log)
+    assert result["lie_detector_failures"] == 1
+    assert result["critical_warning"] is True
+    assert len(result["warning_lines"]) >= 2
+
+
+def test_next_ppo_path_is_sequential(tmp_path):
+    module = _load_module()
+    model_dir = tmp_path / "models"
+    model_dir.mkdir()
+    (model_dir / "balanced_motion_ppo_001.pt").write_bytes(b"x")
+    (model_dir / "balanced_motion_ppo_003.pt").write_bytes(b"x")
+    result = module._next_ppo_path(model_dir, "balanced")
+    assert result.name == "balanced_motion_ppo_004.pt"
+
+
+def test_metrics_summarize_whiff_and_rates(tmp_path):
+    module = _load_module()
+    record = tmp_path / "rollout"
+    record.mkdir()
+    summary = {
+        "transitions": 100,
+        "episodes": 2,
+        "rates": {"wall_seconds": 60.0},
+        "tracker": {
+            "kills": 3,
+            "clean_kills": 1,
+            "exp_gain_total": 2.0,
+            "hp_lost": 4.0,
+            "pickups": 5,
+            "pickup_attempts": 6,
+            "whiff_steps": 10,
+            "engage_steps": 30,
+        },
+    }
+    (record / "summary_20260101_000000.json").write_text(
+        json.dumps(summary), encoding="utf-8")
+    result = module._metrics(record)
+    assert result is not None
+    assert result["progress_per_minute"] == 3.0
+    assert result["exp_per_minute"] == 2.0
+    assert result["whiff_rate"] == 0.25
+    assert result["attack_steps"] == 40
+
+
+def test_dashboard_snapshot_includes_flywheel_state(tmp_path):
+    from scripts.rl_dashboard import build_snapshot
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    training = runtime / "training_status.json"
+    rollout = runtime / "rollout_status.json"
+    training.write_text(json.dumps({"kind": "training", "status": "done"}), encoding="utf-8")
+    rollout.write_text(json.dumps({"kind": "rollout", "status": "done"}), encoding="utf-8")
+    flywheel = runtime / "flywheel_balanced_state.json"
+    flywheel.write_text(json.dumps({
+        "status": "running_cycle",
+        "current_cycle": 3,
+        "current_policy": "ppo_003.pt",
+        "history": [],
+    }), encoding="utf-8")
+    snapshot = build_snapshot(training, rollout)
+    assert snapshot["flywheel"]["current_cycle"] == 3
+    assert snapshot["flywheel"]["current_policy"] == "ppo_003.pt"
