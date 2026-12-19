@@ -69,12 +69,17 @@ failure as a critical safety event and set `needs_review`.
   `--lie-jail-timeout` recovery path after a failed check).
 
 **Verification status:** the fallback/warning/reporting pieces are covered by
-automated tests and unit-localised against recorded frames.  The full
-town→construction→hidden walk is still experimental: the live character has
-not yet reached map 103010001 through this helper.  Known weak spots are the
-exact rope trigger windows in the ground pockets, stair landing settling, and
-the top00 down-jump; every attempt logs positions and route state so the next
-iteration can use the same evidence.
+automated tests and unit-localised against recorded frames.  On 2026-12-20 the
+live helper climbed from the bottom scaffold (x≈-2730, y1296) to the top and
+activated the hidden portal; the client then showed map `坠落主义` (103010001),
+see [the evidence screenshot](evidence/hidden_map_reached_20261220.jpg).  The
+run also exposed two route issues that were then fixed: the player-dot tracker
+could follow a static neon ornament while the player was occluded, and the
+map-change check required too many SIFT inliers (the hidden minimap title
+template now confirms the map).  The town walk and top00 drop-through are
+implemented but have not yet been exercised end-to-end from the Truth Booth,
+so they remain experimental.  The remaining practical checks are the exact
+ground-rope trigger window for the chosen rope and the first top00 descent.
 
 ## Tests
 

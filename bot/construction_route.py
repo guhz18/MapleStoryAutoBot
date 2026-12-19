@@ -63,7 +63,7 @@ class MinimapLocator:
             cv2.cvtColor(self.api, cv2.COLOR_BGR2GRAY), None)
         self.last_api: tuple[float, float] | None = None
 
-    def _dot(self, rgb: np.ndarray):
+    def _dots(self, rgb: np.ndarray):
         x0, y0, x1, y1 = MINIMAP_CROP
         sub = rgb[y0:y1, x0:x1, :3]
         mask = _yellow_mask(sub).astype(np.uint8)
@@ -76,19 +76,7 @@ class MinimapLocator:
             if w > 14 or h > 14:
                 continue
             cands.append((float(cents[i][0] + x0), float(cents[i][1] + y0)))
-        if not cands:
-            return None
-        # With a previous fix, the player dot is the nearby candidate.  On
-        # the first call, prefer the squarest candidate; neon-yellow static
-        # scaffolding is rejected by the mask above.
-        if self.last_api is not None:
-            # last_api is in API pixels; convert the candidates through the
-            # registration below.  For now use the candidate nearest the
-            # minimap-relative position of the previous API fix via the
-            # current registration; a simple physical proxy is enough when
-            # the minimap is mostly unzoomed.
-            return cands[0]
-        return cands[0]
+        return cands
 
     def locate(self, rgb: np.ndarray) -> Position | None:
         x0, y0, x1, y1 = MINIMAP_CROP
@@ -106,16 +94,27 @@ class MinimapLocator:
             src, dst, method=cv2.RANSAC, ransacReprojThreshold=3.0)
         if M is None or mask is None or int(mask.sum()) < 8:
             return None
-        dot = self._dot(rgb)
-        if dot is None:
+        dots = self._dots(rgb)
+        if not dots:
             return None
-        api = cv2.transform(
-            np.float32([[[dot[0] - x0, dot[1] - y0]]]), M)[0, 0]
+        candidates = []
+        for dot in dots:
+            api = cv2.transform(
+                np.float32([[[dot[0] - x0, dot[1] - y0]]]), M)[0, 0]
+            candidates.append((float(api[0]), float(api[1])))
+        api = candidates[0]
         if self.last_api is not None:
-            # Keep the internally consistent trajectory: if two neon blobs
-            # are present, choose the candidate closest to the previous API
-            # fix (the helper only sees one candidate in normal play).
-            pass
+            # The player marker can be occluded by a bright scaffold beam,
+            # leaving a static neon-yellow map ornament as the only match.
+            # Never jump from the previous fix to such a far-away ornament.
+            nearest = min(candidates, key=lambda p: (
+                (p[0] - self.last_api[0]) ** 2 +
+                (p[1] - self.last_api[1]) ** 2) ** 0.5)
+            distance = ((nearest[0] - self.last_api[0]) ** 2 +
+                        (nearest[1] - self.last_api[1]) ** 2) ** 0.5
+            if distance > 60.0:
+                return None
+            api = nearest
         self.last_api = (float(api[0]), float(api[1]))
         world_x = float(api[0]) * 16.05 - 2915.0
         world_y = float(api[1]) * 16.06 - 147.0
@@ -141,15 +140,20 @@ class ConstructionClimb:
         if self.hidden_api is not None:
             self.hidden_kp, self.hidden_desc = self.locator.sift.detectAndCompute(
                 cv2.cvtColor(self.hidden_api, cv2.COLOR_BGR2GRAY), None)
+        title_path = _asset("hidden_title.png")
+        self.hidden_title = (cv2.imread(str(title_path), cv2.IMREAD_COLOR)
+                             if title_path is not None else None)
 
     def _verify_hidden_map(self) -> bool:
         """Confirm the screen really changed to map 103010001."""
         if self.hidden_api is None or self.hidden_desc is None:
-            return False
+            return self._hidden_title_visible()
         try:
             rgb = self.capture()
         except Exception:
             return False
+        if self._hidden_title_visible(rgb):
+            return True
         x0, y0, x1, y1 = MINIMAP_CROP
         crop = cv2.cvtColor(rgb[y0:y1, x0:x1, :3], cv2.COLOR_RGB2BGR)
         kp, desc = self.locator.sift.detectAndCompute(
@@ -165,6 +169,19 @@ class ConstructionClimb:
         M, mask = cv2.estimateAffinePartial2D(
             src, dst, method=cv2.RANSAC, ransacReprojThreshold=3.0)
         return mask is not None and int(mask.sum()) >= 8
+
+    def _hidden_title_visible(self, rgb: np.ndarray | None = None) -> bool:
+        """Fast map-name check; the hidden minimap title is unique."""
+        if self.hidden_title is None:
+            return False
+        try:
+            if rgb is None:
+                rgb = self.capture()
+            bgr = cv2.cvtColor(rgb[:, :, :3], cv2.COLOR_RGB2BGR)
+            res = cv2.matchTemplate(bgr, self.hidden_title, cv2.TM_CCOEFF_NORMED)
+            return float(res.max()) >= 0.80
+        except Exception:
+            return False
 
     # ------------------------------------------------------------------ input
     def hold(self, key: str, seconds: float) -> None:
@@ -314,7 +331,8 @@ class ConstructionClimb:
         # x=-2059 is the accessible one from the left pocket; the more common
         # right-side approach uses x=-1297.  Picking the wrong rope leaves the
         # character pushing against the scaffold wall forever.
-        rope_x = -2059.0 if pos.x < -1600.0 else -1297.0
+        rope_x = min((-2717.0, -2059.0, -1297.0),
+                     key=lambda rx: abs(pos.x - rx))
         self.log(f"route: ground -> bottom rope x={rope_x:.0f} "
                  f"(start x={pos.x:.0f})")
         for _ in range(120):
@@ -396,6 +414,8 @@ class ConstructionClimb:
                 return False
             if pos.y <= 510:
                 break
+            if pos.x <= -1800:
+                break
             self.jump_left()
             time.sleep(0.2)
         pos = self.locate()
@@ -404,10 +424,9 @@ class ConstructionClimb:
         if pos.y > 510:
             # If the left-floor landing was reached instead of the small
             # platform, position under it and jump straight up.
-            if pos.x > -1780:
-                self.move_x(-1821.0, tolerance=30.0)
+            self.move_x(-1821.0, tolerance=22.0)
             self.tap("alt", 0.08)
-            time.sleep(0.6)
+            time.sleep(0.55)
             pos = self.locate()
             if pos is None or pos.y > 510:
                 return False
