@@ -295,6 +295,9 @@ class LiveBot:
         self.last_player_at = 0.0
         self.last_player_dot: tuple[float, float] | None = None
         self._rl_occlusion_log_at = 0.0
+        self._watch_dot = None
+        self._watch_since = time.time()
+        self._last_progress_at = time.time()
         self.pickup_feedback = None
         self.next_loot_sweep_at = 0.0
         self.breaks = 0
@@ -1031,7 +1034,7 @@ class LiveBot:
         self.last_target_time = time.time()
         self.switch_retry_at = time.time() + 2.0
         self.floor_switch_failures = 0
-        self._watch_dot = obs.dot
+        self._watch_dot = None
         self._watch_since = time.time()
         self._last_progress_at = time.time()
         self.next_pickup_at = 0.0
