@@ -18,6 +18,8 @@ def test_scan_live_log_flags_safety_and_recovery_events(tmp_path):
         "channel switch reset complete at dot=(128.5, 125.0)\n"
         "potions look exhausted\n"
         "HP potions look exhausted\n"
+        "floor switch failed\n"
+        "travel: R2 climb failed\n"
         "lie detector attempt 1: outcome=completed detail=box gone\n"
         "stop requested: F9\n",
         encoding="utf-8",
@@ -28,6 +30,8 @@ def test_scan_live_log_flags_safety_and_recovery_events(tmp_path):
     assert result["manual_stop"] is True
     assert result["lie_detector_detections"] == 0
     assert result["critical_warning"] is False
+    assert result["floor_switch_failures"] == 1
+    assert result["r2_climb_failures"] == 1
 
 
 def test_scan_live_log_marks_failed_lie_and_account_warning_critical(tmp_path):
@@ -102,3 +106,26 @@ def test_dashboard_snapshot_includes_flywheel_state(tmp_path):
     snapshot = build_snapshot(training, rollout)
     assert snapshot["flywheel"]["current_cycle"] == 3
     assert snapshot["flywheel"]["current_policy"] == "ppo_003.pt"
+
+
+def test_quality_gate_rejects_rope_stuck_run():
+    module = _load_module()
+    args = type("Args", (), {
+        "quality_max_value_loss": 50.0,
+        "quality_min_mean_reward": -0.75,
+        "quality_max_no_kill_penalty": 800.0,
+        "quality_min_transitions": 500,
+        "quality_min_progress": 3,
+        "quality_max_floor_switch_failures": 1,
+    })()
+    metrics = {
+        "no_kill_penalty_total": 1415.47,
+        "transitions": 1284,
+        "progress_events": 6,
+    }
+    report = {"value_loss": 390.78, "mean_reward": -1.137}
+    events = {"floor_switch_failures": 13}
+    reasons = module._quality_reasons(metrics, report, events, args)
+    assert any("value_loss" in reason for reason in reasons)
+    assert any("no_kill" in reason for reason in reasons)
+    assert any("floor_switch" in reason for reason in reasons)

@@ -288,3 +288,19 @@ value loss 偏高与上述离群奖励一致。已经加入 `MAX_PLAUSIBLE_EXP_G
   →方向键→`Enter` 会回到本图顶部出生点。实测成功。
 - 药水延迟确认窗口、HUD EXP 跳变防护、`--recover-only` 和飞轮重试都已
   接上；主循环在 ground/top/未知位置恢复失败时都会尝试频道重生。
+
+首轮审查发现另一类死角：角色停在 `dot≈(109.04,179.19)`，最小地图仍把它
+归类为第三层，但实际是贴着 R2 绳子/边缘，`switch_floor` 连续 13 次失败，
+13 分钟没有 EXP 进度。无击杀惩罚从正常几百膨胀到 1415，PPO value_loss
+达到 390，`ppo_004.pt` 因此被拒绝；状态已回滚到 `ppo_003.pt`。
+
+修正：
+
+- 楼层切换连续失败 2 次立即走频道重生；
+- RL 模式下角色静止且 120 秒无 EXP 进度也走频道重生；
+- 飞轮增加质量门禁（value_loss / mean_reward / 无击杀惩罚 / transitions /
+  progress / floor-switch failures），拒绝的 checkpoint 写入
+  `*.rejected.json`，不进入下一轮 policy。
+
+随后第二轮刚启动就触发测谎，自动求解器失败，角色进入 Truth Booth；飞轮按
+设计停在 `needs_review`。这属于账号安全事件，不能按“飞轮不停”自动越过。

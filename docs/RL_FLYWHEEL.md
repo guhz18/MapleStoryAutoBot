@@ -43,6 +43,13 @@
   `bot/run_bot.py --recover-only`，先恢复角色位置，再重试 live；
 - 连续失败次数达到上限后停下并标记 `needs_review`。
 
+**质量门禁**：新 checkpoint 只有同时通过以下检查才会成为下一轮 policy：
+PPO `value_loss` 不高于 50、`mean_reward` 不低于 -0.75、无击杀惩罚总量
+不高于 800、transitions 不少于 500、进度事件不少于 3、日志中 `floor
+switch failed` 不多于 1 次。被拒绝的 checkpoint 保留原文件并写入
+`*.rejected.json`，飞轮回到旧 policy 重试。这防止“角色卡在绳子上 13 分钟、
+无击杀惩罚爆炸到 1415、PPO value_loss 390”这类受污染循环继续污染模型。
+
 `run_bot` 的恢复路径负责处理地图死角：
 
 - 右侧管道口袋（`ground_right`）先使用 apex-jump 离开，避免再落入更深
@@ -53,21 +60,30 @@
 - 顶层下跳失败和离开支持楼层也走同一个频道重生兜底；
 - 启动和主循环都有这条兜底，并且新增 `--recover-only`，只做定位恢复
   后退出，供飞轮调用。
+- 楼层切换连续失败 2 次会立即触发频道重生；角色静止且 120 秒没有 EXP
+  进度（例如卡在绳子上，最小地图仍把它显示在第三层）也会触发。这样既
+  消除“看起来在层上、实际下不来”的死角，也避免无击杀二次惩罚无限累积。
 
 注意：切换频道会短暂重新加载地图；过程中触发的测谎仍由原有自动求解器
 处理。无法通过的测谎、账号警告或人工 STOP/F9 不会继续自动循环，而是写入
 `needs_review`/`stopped_manually` 供人工确认。
 
-## 当前运行记录
+## 当前状态（2026-12-19 18:35 停轮审查）
 
 - 启动时间：2026-12-19 18:01（Asia/Shanghai）
 - 起始 policy：`balanced_motion_ppo_003.pt`
+- 第 1 轮：角色因 R2 绳/楼层切换失败静止约 13 分钟，无击杀惩罚累计
+  1415，PPO `value_loss=390.78`；`balanced_motion_ppo_004.pt` 已判定
+  拒绝并写入拒绝标记，状态回滚到 `balanced_motion_ppo_003.pt`。
+- 第 2 轮刚启动就检测到测谎，自动求解器失败（`outcome=failed`），角色进入
+  Truth Booth；飞轮按安全规则停止在 `needs_review`，未再自动启动。
 - 状态文件：
   `bot/rl_models/runtime/flywheel_balanced_state.json`
 - 日志：
   `bot/logs/rl_flywheel_20261219_180113.log`
 - 面板：<http://127.0.0.1:8765/>
 
-飞轮不会因为角色卡在管道、顶层失败或一次 live 错误而停；它先恢复、重试。
-需要人工介入时（账号安全事件、连续多次失败）状态会明确标为
-`needs_review`，而不是悄悄退出。
+账号安全事件优先于“飞轮不停”：测谎失败、账号警告、连续失败和人工 STOP
+会写入 `needs_review`/`stopped_manually`，需要人工恢复角色和重新确认后再
+从 state 继续。普通定位死角、楼层切换失败、PPO 单次失败和受污染 checkpoint
+则由飞轮自动恢复/拒绝重试。

@@ -390,5 +390,12 @@ RL 目录里的 `summary_*.json` 含击杀、干净击杀、掉血、无击杀�
   PPO，再走 `--recover-only` 恢复。STOP/F9、失败测谎或账号警告会停下等待
   人工确认。状态写入 `bot/rl_models/runtime/flywheel_balanced_state.json`，
   面板新增 Flywheel 卡片。PPO 003 正在作为第一轮被评估。
+- 首轮评估（PPO 003）被 R2 绳/楼层切换死角污染：角色约 13 分钟没有进度，
+  无击杀惩罚膨胀至 1415、PPO value_loss 390.78。`ppo_004.pt` 已拒绝，
+  状态回滚到 `ppo_003.pt`。已增加楼层切换连续失败/静止无进展的频道重生
+  兜底和飞轮质量门禁。
+- 随后启动的第二轮在开局触发了测谎，自动求解器失败（`outcome=failed`），
+  角色进入 Truth Booth，并且未再自动启动。飞轮状态为 `needs_review`。
+  需要人工处理角色和账号安全后再决定是否继续；这是有意设置的安全停止。
 - `scripts/rl_ppo_cycle.py` 把采集 + PPO 串成一条命令；用法见
   `RL_TRAINING_DASHBOARD.md` 第 5 节。

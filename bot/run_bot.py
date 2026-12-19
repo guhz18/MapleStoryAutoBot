@@ -1029,6 +1029,10 @@ class LiveBot:
         self.floor_arrival_time = time.time()
         self.last_target_time = time.time()
         self.switch_retry_at = time.time() + 2.0
+        self.floor_switch_failures = 0
+        self._watch_dot = obs.dot
+        self._watch_since = time.time()
+        self._last_progress_at = time.time()
         self.next_pickup_at = 0.0
         self.next_hp_potion_at = 0.0
         self.next_blue_potion_at = 0.0
@@ -2139,12 +2143,21 @@ class LiveBot:
                 continue
 
             # Level-up detection from the EXP bar resetting.
-            if last_exp > 60.0 and obs.exp < 35.0:
+            previous_exp = last_exp
+            leveled = previous_exp > 60.0 and obs.exp < 35.0
+            if leveled:
                 self.level_ups += 1
                 shot = self.save_capture(img, f"levelup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png")
                 self.log(f"LEVEL UP likely: EXP {last_exp:.2f}% -> {obs.exp:.2f}% (screenshot {shot})")
             last_exp = obs.exp
             self.last_exp = obs.exp
+            if leveled or obs.exp > previous_exp + 0.001:
+                self._last_progress_at = now
+            if (self._watch_dot is None
+                    or abs(obs.dot[0] - self._watch_dot[0]) > 0.75
+                    or abs(obs.dot[1] - self._watch_dot[1]) > 0.75):
+                self._watch_dot = obs.dot
+                self._watch_since = now
             if obs.hp < self.last_hp:
                 self.last_damage_time = now
             if obs.player is not None:
@@ -2232,6 +2245,23 @@ class LiveBot:
                 self.stop_reason = "left supported floor after channel reset"
                 break
 
+            # A supported-looking minimap reading can still be a rope cling or
+            # a tiny ledge: the character is stationary and no EXP comes in,
+            # while the normal floor-switch recipe cannot leave.  Do not let
+            # the no-kill penalty grow for minutes; fall back to a channel
+            # respawn after two minutes with neither movement nor progress.
+            if (getattr(self, "rl_session", None) is not None and
+                    not self.dry_rest_mode and not self.sitting and
+                    now - max(self._watch_since, self._last_progress_at) > 120.0):
+                self.log("character stationary with no EXP progress for 120s; "
+                         "trying channel reset")
+                if self.reset_position_via_channel():
+                    self.log("channel reset after stationary/no-progress state succeeded; continuing")
+                    self.switch_retry_at = time.time() + 2.0
+                    continue
+                self.stop_reason = "stationary recovery failed"
+                break
+
             self.last_obs = obs
             same = self.model.same_floor(obs, obs.monsters)
             if same and obs.player is not None:
@@ -2293,6 +2323,11 @@ class LiveBot:
                         switched = False
                     self.switch_retry_at = time.time() + 6.0
                     self.log(f"floor switch {'complete' if switched else 'failed'}")
+                    if switched:
+                        self.floor_switch_failures = 0
+                    else:
+                        self.floor_switch_failures = getattr(
+                            self, "floor_switch_failures", 0) + 1
                     if not switched:
                         try:
                             self.save_capture(
@@ -2301,6 +2336,16 @@ class LiveBot:
                             )
                         except Exception:
                             pass
+                        if self.floor_switch_failures >= 2:
+                            self.log("repeated floor-switch failures while on a "
+                                     "supported floor; trying channel reset")
+                            if self.reset_position_via_channel():
+                                self.floor_switch_failures = 0
+                                self.switch_retry_at = time.time() + 2.0
+                                self.log("channel reset after floor-switch failures succeeded; continuing")
+                                continue
+                            self.stop_reason = "floor switch failed after channel reset"
+                            break
                     continue
 
             # Occasionally pause briefly in a safe gap.  This is a best-effort

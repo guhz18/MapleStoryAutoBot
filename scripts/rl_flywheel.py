@@ -176,6 +176,39 @@ def _ppo_report(output: Path) -> dict | None:
         return None
 
 
+def _quality_reasons(metrics: dict | None, report: dict | None,
+                     events: dict, args) -> list[str]:
+    """Refuse obviously poisoned cycles instead of chaining their model.
+
+    A stuck rope can make a run look alive for many minutes while the
+    quadratic no-kill penalty dominates the PPO returns.  The resulting
+    checkpoint must not become the next policy merely because the process
+    exited zero.
+    """
+    reasons: list[str] = []
+    if metrics is None:
+        return ["missing rollout summary"]
+    if not report:
+        reasons.append("missing PPO report")
+    else:
+        value_loss = report.get("value_loss")
+        if value_loss is None or float(value_loss) > args.quality_max_value_loss:
+            reasons.append(f"PPO value_loss={value_loss}")
+        mean_reward = report.get("mean_reward")
+        if mean_reward is not None and float(mean_reward) < args.quality_min_mean_reward:
+            reasons.append(f"PPO mean_reward={mean_reward}")
+    if float(metrics.get("no_kill_penalty_total") or 0.0) > args.quality_max_no_kill_penalty:
+        reasons.append(f"no_kill_penalty={metrics.get('no_kill_penalty_total')}")
+    if int(metrics.get("transitions") or 0) < args.quality_min_transitions:
+        reasons.append(f"transitions={metrics.get('transitions')}")
+    if int(metrics.get("progress_events") or 0) < args.quality_min_progress:
+        reasons.append(f"progress_events={metrics.get('progress_events')}")
+    floor_failures = int(events.get("floor_switch_failures") or 0)
+    if floor_failures > args.quality_max_floor_switch_failures:
+        reasons.append(f"floor_switch_failures={floor_failures}")
+    return reasons
+
+
 def _scan_live_log(log_path: Path | None) -> dict:
     result = {
         "live_log": str(log_path) if log_path else None,
@@ -187,6 +220,8 @@ def _scan_live_log(log_path: Path | None) -> dict:
         "potions_exhausted": False,
         "channel_resets": 0,
         "ground_recovery_failures": 0,
+        "floor_switch_failures": 0,
+        "r2_climb_failures": 0,
         "left_supported_floor": 0,
         "level_ups": 0,
     }
@@ -201,6 +236,8 @@ def _scan_live_log(log_path: Path | None) -> dict:
                                    or "MP potions look exhausted" in text)
     result["channel_resets"] = text.count("channel switch reset complete")
     result["ground_recovery_failures"] = text.count("ground recovery failed after")
+    result["floor_switch_failures"] = text.count("floor switch failed")
+    result["r2_climb_failures"] = text.count("travel: R2 climb failed")
     result["left_supported_floor"] = text.count("left the supported floors")
     result["level_ups"] = text.count("LEVEL UP likely")
     result["manual_stop"] = (
@@ -371,6 +408,18 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--cycles", type=int, default=0,
                     help="successful cycles to run this invocation; 0 = unlimited")
     ap.add_argument("--max-consecutive-failures", type=int, default=3)
+    ap.add_argument("--quality-max-value-loss", type=float, default=50.0,
+                    help="reject a cycle whose PPO value loss exceeds this")
+    ap.add_argument("--quality-min-mean-reward", type=float, default=-0.75,
+                    help="reject a cycle whose PPO mean reward is below this")
+    ap.add_argument("--quality-max-no-kill-penalty", type=float, default=800.0,
+                    help="reject a cycle with an implausibly large no-kill penalty")
+    ap.add_argument("--quality-min-transitions", type=int, default=500,
+                    help="reject a cycle with too little RL data")
+    ap.add_argument("--quality-min-progress", type=int, default=3,
+                    help="reject a cycle with fewer progress events")
+    ap.add_argument("--quality-max-floor-switch-failures", type=int, default=1,
+                    help="reject a cycle with more floor-switch failures than this")
     ap.add_argument("--retry-delay", type=float, default=30.0)
     ap.add_argument("--poll-seconds", type=float, default=5.0)
     ap.add_argument("--state-file", default=str(
@@ -534,6 +583,58 @@ def main() -> int:
                 state["status"] = "retry_wait"
                 write_json(state_path, _state_payload(state))
                 log(f"retrying cycle {cycle} in {args.retry_delay:.0f}s")
+                time.sleep(max(1.0, args.retry_delay))
+                continue
+            quality_reasons = _quality_reasons(metrics, report, events, args)
+            if quality_reasons:
+                state["consecutive_failures"] = int(state.get("consecutive_failures") or 0) + 1
+                state["last_error"] = "quality gate: " + "; ".join(quality_reasons)
+                state["last_events"] = events
+                state["last_metrics"] = metrics
+                state["last_ppo"] = report
+                state.setdefault("rejected_outputs", []).append({
+                    "output": str(output),
+                    "cycle": cycle,
+                    "reasons": quality_reasons,
+                    "metrics": metrics,
+                    "events": events,
+                    "ppo": report,
+                })
+                try:
+                    Path(str(output) + ".rejected.json").write_text(
+                        json.dumps({
+                            "reasons": quality_reasons,
+                            "metrics": metrics,
+                            "events": events,
+                            "ppo": report,
+                        }, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                except OSError:
+                    pass
+                state["history"].append({
+                    "cycle": cycle,
+                    "attempt": attempt,
+                    "status": "rejected",
+                    "evaluated_policy": str(policy),
+                    "output": str(output),
+                    "record_dir": str(record_dir),
+                    "metrics": metrics,
+                    "ppo": report,
+                    "events": events,
+                    "reasons": quality_reasons,
+                })
+                log(state["last_error"])
+                if int(state["consecutive_failures"]) >= args.max_consecutive_failures:
+                    state["status"] = "needs_review"
+                    write_json(state_path, _state_payload(state))
+                    log(f"consecutive failures reached {args.max_consecutive_failures}; stopping for review")
+                    break
+                log("quality gate rejected the new checkpoint; repairing position before retry")
+                _recover_character(log, state, state_path, args.poll_seconds)
+                state["status"] = "retry_wait"
+                write_json(state_path, _state_payload(state))
+                log(f"retrying cycle {cycle} with the previous policy in {args.retry_delay:.0f}s")
                 time.sleep(max(1.0, args.retry_delay))
                 continue
             # Success: the policy that generated this rollout is now evaluated,
