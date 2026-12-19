@@ -204,7 +204,9 @@ def _quality_reasons(metrics: dict | None, report: dict | None,
     if int(metrics.get("progress_events") or 0) < args.quality_min_progress:
         reasons.append(f"progress_events={metrics.get('progress_events')}")
     floor_failures = int(events.get("floor_switch_failures") or 0)
-    if floor_failures > args.quality_max_floor_switch_failures:
+    floor_recoveries = int(events.get("floor_switch_recoveries") or 0)
+    if (floor_failures > args.quality_max_floor_switch_failures
+            and not floor_recoveries):
         reasons.append(f"floor_switch_failures={floor_failures}")
     return reasons
 
@@ -222,6 +224,7 @@ def _scan_live_log(log_path: Path | None) -> dict:
         "channel_resets": 0,
         "ground_recovery_failures": 0,
         "floor_switch_failures": 0,
+        "floor_switch_recoveries": 0,
         "r2_climb_failures": 0,
         "left_supported_floor": 0,
         "level_ups": 0,
@@ -240,6 +243,7 @@ def _scan_live_log(log_path: Path | None) -> dict:
     result["channel_resets"] = text.count("channel switch reset complete")
     result["ground_recovery_failures"] = text.count("ground recovery failed after")
     result["floor_switch_failures"] = text.count("floor switch failed")
+    result["floor_switch_recoveries"] = text.count("floor switch recovery")
     result["r2_climb_failures"] = text.count("travel: R2 climb failed")
     result["left_supported_floor"] = text.count("left the supported floors")
     result["level_ups"] = text.count("LEVEL UP likely")

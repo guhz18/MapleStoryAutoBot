@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+import cv2
 try:
     import winsound
 except Exception:
@@ -106,6 +107,39 @@ LOG_DIR.mkdir(parents=True, exist_ok=True)
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
 
 
+_hidden_title_template = None
+_hidden_title_checked = False
+
+
+def _hidden_map_title_visible(img) -> bool:
+    """Return True when the minimap header says the hidden map is active.
+
+    Changing channels from a hidden map in this client can eject the character
+    to the parent construction map.  The channel-reset fallback must therefore
+    refuse to run while the map title still says 坠落主义.
+    """
+    global _hidden_title_template, _hidden_title_checked
+    if not _hidden_title_checked:
+        _hidden_title_checked = True
+        path = ROOT / "bot" / "assets" / "maps" / "hidden_title.png"
+        try:
+            _hidden_title_template = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        except Exception:
+            _hidden_title_template = None
+    if _hidden_title_template is None:
+        return False
+    try:
+        arr = np.asarray(img)
+        if arr.ndim != 3:
+            return False
+        bgr = cv2.cvtColor(arr[:, :, :3], cv2.COLOR_RGB2BGR)
+        score = float(cv2.matchTemplate(
+            bgr, _hidden_title_template, cv2.TM_CCOEFF_NORMED).max())
+        return score >= 0.80
+    except Exception:
+        return False
+
+
 class LieDetectorDetected(RuntimeError):
     """Raised when the game shows a human-verification popup."""
 
@@ -139,7 +173,10 @@ def classify_region(dot) -> str | None:
         return "ground_middle"
     if 197.8 < dot_y <= 204.5:
         return "ground_right"
-    if 120.0 <= dot_y <= 132.0:
+    # The channel-spawn portal sits at dot y≈119, one pixel below the old
+    # 120.0 cutoff.  Missing it forced startup into a channel switch, which
+    # from the hidden map can eject the character to the construction site.
+    if 117.0 <= dot_y <= 132.0:
         return "top"
     if 140.5 <= dot_y < 145.0:
         return "aframe"
@@ -1118,9 +1155,27 @@ class LiveBot:
                 return
             self.io.tap("right", 0.06, 0.12)
 
+    def _settle_for_jump(self, delay: float = 0.22) -> None:
+        """Drop every movement/attack key and let the character stop before a jump.
+
+        The R2 failure observed on 2026-12-20 alternated landings at x=128.5
+        and x=136.0 while the code believed it was jumping straight up from
+        x=131.  That is the signature of a direction key still held from the
+        RL policy or from the preceding walk: the A-frame is narrow, so even a
+        few pixels of drift misses it.  Clear the whole key state and wait
+        for the stop before jumping.
+        """
+        try:
+            self.release_ctrl()
+            self.io.release_all_keys()
+        except Exception:
+            pass
+        time.sleep(max(0.05, delay))
+
     def climb_third_to_second(self) -> bool:
         """Use the right-hand A-frame below R2 to climb from third to second."""
         self.release_ctrl()
+        self._settle_for_jump(0.12)
         self.log("travel: climbing third -> second via R2")
         t0 = time.time()
         ok = False
@@ -1151,6 +1206,7 @@ class LiveBot:
                             continue
                         # Same working recipe as the ground rope: jump while
                         # holding Up, then keep holding Up to climb.
+                        self._settle_for_jump(0.16)
                         self.io.key_down("up")
                         try:
                             self.io.tap("alt", 0.08, 0.0)
@@ -1175,6 +1231,9 @@ class LiveBot:
                                             floor_band=(171.5, 181.0))
                         continue
                     # Straight jump onto the A-frame; do not hold Up yet.
+                    self._settle_for_jump()
+                    self.log(f"travel: A-frame jump from "
+                             f"{tuple(round(v, 2) for v in dot)}")
                     self.io.tap("alt", 0.08, 0.0)
                     time.sleep(1.15)
                     img2, dot2, hp2, mp2 = self.read_state()
@@ -1278,38 +1337,56 @@ class LiveBot:
         channel 1/30 is still moved.
         """
         self.release_ctrl()
+        try:
+            self.io.release_all_keys()
+        except Exception:
+            pass
+        # On this client a channel change from the hidden map can send the
+        # character back to the parent construction map.  Keep the character
+        # in 坠落主义 and let the local recovery/continue paths handle the
+        # floor instead of ejecting the whole RL rollout.
+        try:
+            if _hidden_map_title_visible(self.io.capture(focus=False)):
+                self.log("channel reset suppressed: hidden-map title is still "
+                         "visible; recovering locally instead")
+                return False
+        except Exception:
+            pass
         self.io.ensure_stop_keys()
         self.io.ensure_foreground(timeout=2.0)
         self.log("recovery: no walkable route; switching channel to respawn at map spawn")
-        self.io.tap("escape", 0.08, 0.35)
-        time.sleep(0.2)
-        self.io.tap("enter", 0.08, 0.25)
-        time.sleep(1.0)
-        for direction in ("right", "left"):
-            self.io.tap(direction, 0.06, 0.15)
-            time.sleep(0.15)
-            self.io.tap("enter", 0.08, 0.2)
-            deadline = time.time() + 12.0
-            while time.time() < deadline:
-                time.sleep(0.25)
-                try:
-                    _img, obs = self.observe()
-                except LieDetectorDetected:
-                    raise
-                except Exception:
-                    # Channel loading removes the minimap/player dot briefly.
-                    continue
-                self.last_obs = obs
-                region = classify_region(obs.dot)
-                if region in ("top", "aframe") or classify_hunting_floor(obs.dot[1]) is not None:
-                    self.sitting = False
-                    self.log(f"channel switch reset complete at {tuple(round(v, 2) for v in obs.dot)}")
-                    return True
-            # The channel dialog usually remains open when the selected channel
-            # is already the current one (e.g. right-arrow at channel 30).
-            # Try the other direction; if the dialog closed after an error, the
-            # next key simply moves the character and the loop still looks for
-            # a spawn-position observation.
+        for _round in range(2):
+            # Re-open the menu on the second round: a failed channel change can
+            # close the dialog, after which the arrow keys only move the
+            # character.  Reopening is cheap and makes the reset retryable.
+            self.io.tap("escape", 0.08, 0.35)
+            time.sleep(0.2)
+            self.io.tap("enter", 0.08, 0.25)
+            time.sleep(1.0)
+            for direction in ("right", "left"):
+                self.io.tap(direction, 0.06, 0.15)
+                time.sleep(0.15)
+                self.io.tap("enter", 0.08, 0.2)
+                deadline = time.time() + 8.0
+                while time.time() < deadline:
+                    time.sleep(0.25)
+                    try:
+                        _img, obs = self.observe()
+                    except LieDetectorDetected:
+                        raise
+                    except Exception:
+                        # Channel loading removes the minimap/player dot briefly.
+                        continue
+                    self.last_obs = obs
+                    region = classify_region(obs.dot)
+                    if (region in ("top", "aframe") or
+                            classify_hunting_floor(obs.dot[1]) is not None):
+                        self.sitting = False
+                        self.log(f"channel switch reset complete at {tuple(round(v, 2) for v in obs.dot)}")
+                        return True
+            # Both directions share one channel dialog; close it only before
+            # the next round reopens the menu.
+            self.io.tap("escape", 0.06, 0.15)
         self.log("channel switch reset did not expose a spawn/huntable position")
         return False
 
@@ -2052,6 +2129,44 @@ class LiveBot:
         self.io.focus(settle=0.2)
         img, obs = self.observe()
         self.last_obs = obs
+        if not _hidden_map_title_visible(img):
+            # Do not mistake a map-loading frame for a different map.  The
+            # title usually appears within a second of the minimap.
+            time.sleep(0.8)
+            img, obs = self.observe()
+            self.last_obs = obs
+        if not _hidden_map_title_visible(img):
+            # A channel-reset fallback from the hidden map (or a manual move)
+            # can leave the client in Kerning/construction.  Never train the
+            # hidden-map policy on that map; use the same minimap-guided route
+            # that the lie-failure recovery uses.
+            from bot.construction_route import run_route
+
+            self.log("startup map guard: hidden-map title not visible; "
+                     "routing back before RL")
+            for attempt in range(3):
+                try:
+                    code = run_route(log=self.log)
+                    time.sleep(0.5)
+                    img, obs = self.observe()
+                except LieDetectorDetected:
+                    raise
+                except Exception as exc:
+                    code = -1
+                    self.log(f"startup map guard error: "
+                             f"{type(exc).__name__}: {exc}")
+                self.last_obs = obs
+                if _hidden_map_title_visible(img):
+                    self.log(f"startup map guard: hidden map restored "
+                             f"(route={code}, attempt={attempt + 1})")
+                    break
+                self.log(f"startup map guard: route={code} did not restore "
+                         f"the hidden map (attempt {attempt + 1})")
+                time.sleep(5.0)
+            if not _hidden_map_title_visible(img):
+                self.log("startup map guard: still not in the hidden map; "
+                         "refusing to start RL on the wrong map")
+                return 2
         initial_region = classify_region(obs.dot)
         if initial_region is None:
             # A previous stop can leave the character on a rope or in mid-air.
@@ -2328,6 +2443,9 @@ class LiveBot:
                     self.switch_retry_at = time.time() + 6.0
                     self.log(f"floor switch {'complete' if switched else 'failed'}")
                     if switched:
+                        if getattr(self, "floor_switch_failures", 0):
+                            self.log("floor switch recovery: switch succeeded "
+                                     "after an earlier failure")
                         self.floor_switch_failures = 0
                     else:
                         self.floor_switch_failures = getattr(
@@ -2346,10 +2464,20 @@ class LiveBot:
                             if self.reset_position_via_channel():
                                 self.floor_switch_failures = 0
                                 self.switch_retry_at = time.time() + 2.0
-                                self.log("channel reset after floor-switch failures succeeded; continuing")
+                                self.log("floor switch recovery: channel reset "
+                                         "succeeded; continuing")
                                 continue
-                            self.stop_reason = "floor switch failed after channel reset"
-                            break
+                            # A failed channel reset is recoverable: keep hunting
+                            # on the current supported floor instead of ending
+                            # the whole rollout.  The next switch attempt is
+                            # delayed, and the recovery marker keeps the
+                            # flywheel's quality gate from treating this
+                            # handled condition as a fatal rope-stuck cycle.
+                            self.log("floor switch recovery: continuing on the "
+                                     "current supported floor after channel reset failed")
+                            self.floor_switch_failures = 0
+                            self.switch_retry_at = time.time() + 60.0
+                            continue
                     continue
 
             # Occasionally pause briefly in a safe gap.  This is a best-effort

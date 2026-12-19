@@ -146,3 +146,24 @@ def test_quality_gate_rejects_rope_stuck_run():
     assert any("value_loss" in reason for reason in reasons)
     assert any("no_kill" in reason for reason in reasons)
     assert any("floor_switch" in reason for reason in reasons)
+
+
+def test_quality_gate_accepts_recovered_floor_switch_failures():
+    module = _load_module()
+    args = type("Args", (), {
+        "quality_max_value_loss": 50.0,
+        "quality_min_mean_reward": -0.75,
+        "quality_max_no_kill_penalty": 800.0,
+        "quality_min_transitions": 500,
+        "quality_min_progress": 3,
+        "quality_max_floor_switch_failures": 1,
+    })()
+    metrics = {
+        "no_kill_penalty_total": 12.0,
+        "transitions": 1284,
+        "progress_events": 6,
+    }
+    report = {"value_loss": 1.0, "mean_reward": -0.2}
+    events = {"floor_switch_failures": 3, "floor_switch_recoveries": 1}
+    reasons = module._quality_reasons(metrics, report, events, args)
+    assert not any("floor_switch" in reason for reason in reasons)

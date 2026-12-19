@@ -2,8 +2,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import cv2
+import numpy as np
 
-from bot.run_bot import LiveBot
+from bot.run_bot import LiveBot, classify_region, _hidden_map_title_visible
 
 
 def test_livebot_missing_nameplate_fails_fast(tmp_path):
@@ -13,6 +15,28 @@ def test_livebot_missing_nameplate_fails_fast(tmp_path):
     )
     with pytest.raises(FileNotFoundError, match="nameplate"):
         LiveBot(args)
+
+
+def test_spawn_portal_height_is_classified_as_top():
+    # Regression: the old 120.0 boundary sent the startup spawn dot y≈119
+    # into a channel reset, which can eject the character from the hidden map.
+    assert classify_region((137.5, 119.0)) == "top"
+
+
+def test_hidden_map_title_template_detection():
+    root = Path(__file__).resolve().parent.parent
+    template = cv2.imread(
+        str(root / "bot" / "assets" / "maps" / "hidden_title.png"),
+        cv2.IMREAD_COLOR,
+    )
+    assert template is not None
+    frame_bgr = np.zeros((1152, 2049, 3), np.uint8)
+    h, w = template.shape[:2]
+    frame_bgr[68:68 + h, 74:74 + w] = template
+    frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+    assert _hidden_map_title_visible(frame_rgb)
+    assert not _hidden_map_title_visible(
+        np.zeros((1152, 2049, 3), np.uint8))
 
 
 def test_oneclick_launcher_files_exist():
