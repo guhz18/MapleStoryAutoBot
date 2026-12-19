@@ -88,3 +88,13 @@ ground-rope trigger window for the chosen rope and the first top00 descent.
 - `tests/test_rl_flywheel.py`: recovery marker clears critical status while
   preserving failure evidence.
 - Full suite: 136 passed.
+
+## Additional flywheel stopper found while resuming
+
+After the successful hidden-map climb, resuming the balanced flywheel exposed
+a separate crash introduced by the stuck-floor guard commit `b9b214a`:
+`LiveBot.__init__` never initialized `_watch_dot`, `_watch_since` or
+`_last_progress_at`, so every live rollout died on its first observation with
+`AttributeError`.  The same commit's `reset_after_lie_detector()` also
+referenced an undefined `obs` variable.  Both are fixed in `bot/run_bot.py`;
+the flywheel was resumed as cycle 2 using PPO003 and is writing PPO005.
