@@ -14,6 +14,12 @@ def test_combat_action_space_excludes_safety_actions():
         "strong_attack_hold", "strong_attack_tap",
         "group_attack_hold", "group_attack_tap",
         "pickup", "pickup_burst",
+        "left_jump", "right_jump", "jump_up",
+        "left_jump_up", "right_jump_up",
+        "left_jump_normal_attack", "right_jump_normal_attack",
+        "left_jump_strong_attack", "right_jump_strong_attack",
+        "left_jump_group_attack", "right_jump_group_attack",
+        "pickup_while_moving", "pickup_burst_while_moving",
     }
     for name in ("drop", "drink_hp", "drink_mp", "sit", "stand",
                  "buff_defense", "loot_sweep"):

@@ -285,9 +285,9 @@ def test_dashboard_snapshot_contains_rewards_and_status(tmp_path):
     assert snapshot["training"]["frames"][0]["url"].startswith(
         "/frame/training/")
     terms = snapshot["rewards"]["terms"]
-    assert len(terms) == 15
+    assert len(terms) == 16
     assert {item["key"] for item in terms} == {
-        "hp_loss", "exp_gain", "time", "level_up", "death",
+        "hp_loss", "low_hp_penalty", "exp_gain", "time", "level_up", "death",
         "no_kill_grace", "no_kill_rate", "no_kill_accel",
         "engage_bonus", "clean_engage_bonus", "clean_kill_bonus",
         "whiff_penalty", "move_cost", "pickup_bonus",

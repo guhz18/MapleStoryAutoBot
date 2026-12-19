@@ -9,6 +9,8 @@ from typing import Any, Iterator
 
 import numpy as np
 
+from bot.rl.actions import ACTION_NAMES
+
 DATASET_FORMAT = "msab-rl-episode-v1"
 
 
@@ -77,6 +79,21 @@ def load_episode(path: str | Path) -> Episode:
         raise ValueError("invalid episode image array")
     if aux.shape[0] != length or rewards.shape != (length,) or dones.shape != (length,):
         raise ValueError("episode arrays have mismatched lengths")
+    names = metadata.get("action_names")
+    if (names is not None and tuple(names) != tuple(ACTION_NAMES)):
+        # Datasets recorded before compound actions have the old one-hot
+        # prefix only.  Their action ids remain valid because the new rows
+        # were appended; pad the one-hot vector with zeros for the new rows.
+        if (len(names) < len(ACTION_NAMES)
+                and tuple(ACTION_NAMES[:len(names)]) == tuple(names)
+                and aux.shape[1] == 2 + len(names)):
+            padded = np.zeros(
+                (aux.shape[0], 2 + len(ACTION_NAMES)), dtype=np.float32)
+            padded[:, :aux.shape[1]] = aux
+            aux = padded
+            metadata = dict(metadata)
+            metadata["original_action_names"] = list(names)
+            metadata["action_names"] = list(ACTION_NAMES)
     return Episode(images=images, aux=aux, actions=actions, rewards=rewards,
                    dones=dones, logprobs=logprobs, values=values,
                    metadata=metadata)

@@ -29,9 +29,11 @@ def parse_args() -> argparse.Namespace:
                     default="balanced")
     ap.add_argument("--seconds", type=float, default=1800.0,
                     help="live rollout duration")
-    ap.add_argument("--history-interval", type=float, default=0.10,
+    ap.add_argument("--history-interval", type=float, default=None,
                     help="motion-history capture spacing in seconds; 0 uses "
-                         "the previous decision frames")
+                         "the previous decision frames; dodge defaults to 0.05")
+    ap.add_argument("--action-interval", type=float, default=None,
+                    help="minimum RL action hold in seconds; dodge defaults to 0.06")
     ap.add_argument("--dataset", default=None,
                     help="train only from an existing rollout directory; "
                          "skip live collection")
@@ -54,7 +56,12 @@ def parse_args() -> argparse.Namespace:
                     help="collect rollouts but do not run the PPO update")
     ap.add_argument("--train-partial", action="store_true",
                     help="run PPO even if the live job exited non-zero")
-    return ap.parse_args()
+    args = ap.parse_args()
+    if args.history_interval is None:
+        args.history_interval = 0.05 if args.mode == "dodge" else 0.10
+    if args.action_interval is None:
+        args.action_interval = 0.06 if args.mode == "dodge" else 0.10
+    return args
 
 
 def _repo_path(raw: str) -> Path:
@@ -72,6 +79,8 @@ def _run_bot_args(args: argparse.Namespace, record_dir: Path) -> list[str]:
         "--rl-mode", args.mode,
         "--rl-record-dir", str(record_dir),
         "--rl-history-interval", str(float(args.history_interval)),
+        "--rl-interval", str(float(args.action_interval)),
+        "--rl-threads", str(int(args.threads)),
         "--rl-debug-dir", str(_repo_path(args.debug_dir)),
     ]
     return result

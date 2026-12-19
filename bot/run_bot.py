@@ -36,6 +36,7 @@ from bot.policy import Action, ActionModel, FULL_REST_HP, FULL_REST_MP
 from bot import keybinds
 from bot import tuning
 from bot.rl.config import DEFAULT_RL_CONFIG, RlConfig
+from bot.rl.actions import is_attack_action
 from bot.chat_assistant import ChatAssistant
 from bot.capture_store import prune_captures
 from bot.party_log import PartyAcceptLog
@@ -811,13 +812,11 @@ class LiveBot:
     def capture_checked(self):
         focus_lost_logged = False
         while True:
-            if (getattr(self, "rl_session", None) is not None
-                    or getattr(self, "rl_expert", None) is not None):
-                try:
-                    if self.io.ensure_window_on_screen():
-                        self.log("RL capture: recentered game window")
-                except Exception:
-                    pass
+            try:
+                if self.io.ensure_window_on_screen():
+                    self.log("capture: recentered off-screen game window")
+            except Exception:
+                pass
             if not self.io.is_foreground():
                 # Do not keep attack keys held while another window owns the
                 # foreground, and do not send any more keys until the game is
@@ -944,7 +943,19 @@ class LiveBot:
 
     # ------------------------------------------------------------- recovery
     def read_dot(self):
-        return find_player_dot(self.capture_checked())
+        last_error = None
+        for attempt in range(4):
+            try:
+                return find_player_dot(self.capture_checked())
+            except Exception as exc:
+                last_error = exc
+                time.sleep(0.15)
+                try:
+                    self.io.focus(settle=0.05)
+                except Exception:
+                    pass
+        raise last_error if last_error is not None else RuntimeError(
+            "player minimap dot not found")
 
     def read_state(self):
         """Capture once and return image, minimap dot, HP%, MP%."""
@@ -1426,11 +1437,8 @@ class LiveBot:
                 self.sitting = False
                 self.log(f"recovery complete at {tuple(round(v, 2) for v in d)}")
                 return True
-            if not (184.0 <= y <= 204.5):
-                time.sleep(0.2)
-                continue
             if (abs(d[0] - GROUND_ROPE_X) <= 4.0
-                    and 156.5 <= y < 184.0):
+                    and 156.5 <= y <= 204.5):
                 # The minimap y band alone cannot distinguish a hanging
                 # character from a ground step.  The screenshot at
                 # (109,185.5) showed the character on the rope while the old
@@ -1450,6 +1458,9 @@ class LiveBot:
                     self.io.key_up("up")
                 time.sleep(0.25)
                 self.sitting = False
+                continue
+            if not (184.0 <= y <= 204.5):
+                time.sleep(0.2)
                 continue
             if 184.0 <= y <= 191.5:
                 # Ground-left: walk right off the first step onto ground-middle.
@@ -2688,13 +2699,14 @@ class LiveBot:
                     if decision is None:
                         self.rl_end_episode()
                     else:
-                        if decision.name in ("left", "right"):
-                            self.facing = -1 if decision.name == "left" else 1
+                        if decision.name.startswith("left"):
+                            self.facing = -1
+                        elif decision.name.startswith("right"):
+                            self.facing = 1
                         face = 0
                         if (getattr(self.args, "rl_auto_face", True)
-                                and decision.name.startswith(
-                                    ("normal_attack_", "strong_attack_",
-                                     "group_attack_"))):
+                                and is_attack_action(decision.name)
+                                and not decision.name.startswith(("left", "right"))):
                             if getattr(decision, "targets_reassessed", False):
                                 face = int(decision.face_direction)
                             else:

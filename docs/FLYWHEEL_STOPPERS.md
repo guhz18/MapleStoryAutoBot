@@ -76,8 +76,36 @@ the offline tests.
 - The live route reached `坠落主义` again on 2026-12-20 01:34 after recovering
   the character from the construction ground pocket.
 
-## Current state
+## Previous checkpoint state (cycle 2)
 
 The balanced flywheel was restarted as cycle 2 with PPO003 and is training
 PPO006.  Live job 444 was running on the hidden map; it switched third→second
 successfully with the new A-frame jump handling.  Full test suite: 139 passed.
+
+## 8. The game window was moved off-screen
+
+- During cycle 6 the game window rect was [1128,1607,3201,2818] on a
+  1680x1120 screen.  Captures were black, `find_player_dot()` raised, and the
+  recovery jobs aborted on the minimap dot.
+- `ensure_window_on_screen()` now recentres the window before every capture
+  (recovery-only runs included), waits one frame after the move, and
+  `read_dot()` retries transient minimap misses.  The initial startup
+  observation is also retried instead of aborting on the first miss.
+
+## 9. A hanging character was misread as a ground step
+
+- Dot `(109, 185.5)` is the minimap position of the character hanging on the
+  ground rope, but the old recovery classified it as `ground-left` and held
+  Right forever.  Screenshot: `bot/captures/ground_left_right_test.png`.
+- Recovery now detects the x=109 rope first, holds Up until a supported floor
+  is reached, accepts the second floor as recovered, and narrows the y≈197.5
+  pipe-lip branch to the apex-jump pocket.
+- Verified live at 03:42: recovery complete on third at dot `(109.04,179.19)`.
+
+## Latest state (2026-12-20 03:45)
+
+The balanced wheel completed four full cycles (PPO006-PPO009) after the
+earlier fixes.  Cycle 6 was the off-screen/rope failure above.  The character
+is back on the hidden-map third floor.  The next training run uses the new
+27-action combo space and the Dodge-master rewards documented in
+`RL_COMBOS.md`; tests: 145 passed.

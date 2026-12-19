@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from bot.rl.actions import is_attack_action, is_pickup_action
+
 
 @dataclass(frozen=True)
 class RewardWeights:
@@ -27,6 +29,11 @@ class RewardWeights:
     move_cost: float
     pickup_bonus: float
     occlusion_pickup_bonus: float
+    # Dodge-master shaping: while current HP is below the threshold, an
+    # ongoing penalty scales with the deficit and elapsed time.  Other modes
+    # leave both values at zero.
+    low_hp_threshold: float = 0.0
+    low_hp_penalty: float = 0.0
 
 
 MODE_DODGE = "dodge"
@@ -40,12 +47,13 @@ MODE_LABELS = {
 }
 
 REWARD_TERM_ORDER = (
-    "hp_loss", "exp_gain", "time", "level_up", "death",
+    "hp_loss", "low_hp_penalty", "exp_gain", "time", "level_up", "death",
     "no_kill_grace", "no_kill_rate", "no_kill_accel",
     "engage_bonus", "clean_engage_bonus", "clean_kill_bonus",
     "whiff_penalty", "move_cost", "pickup_bonus", "occlusion_pickup_bonus",
 )
 REWARD_TERM_LABELS = {
+    "low_hp_penalty": "Low HP penalty",
     "hp_loss": "HP 损失",
     "exp_gain": "EXP 进度",
     "time": "时间",
@@ -63,6 +71,7 @@ REWARD_TERM_LABELS = {
     "occlusion_pickup_bonus": "遮挡拾取",
 }
 REWARD_TERM_NOTES = {
+    "low_hp_penalty": "Ongoing penalty while current HP is below the dodge threshold; scales with the deficit and elapsed time",
     "hp_loss": "每损失 1 HP 点的负奖励（HUD 百分比）",
     "exp_gain": "每获得 1 EXP 百分点的奖励（升级时按跨级拆分）",
     "time": "每经过 1 秒的负奖励",
@@ -80,7 +89,7 @@ REWARD_TERM_NOTES = {
     "occlusion_pickup_bonus": "玩家被遮挡时发出拾取动作的每步奖励",
 }
 REWARD_FORMULA = (
-    "r = exp_gain w_exp - hp_loss w_hp - dt w_time "
+    "r = exp_gain w_exp - hp_loss w_hp - low_hp_penalty - dt w_time "
     "+ level_up w_level - death w_death "
     "- no_kill_penalty + clean_kill_bonus + engage_bonus - whiff_penalty "
     "- route_cost + pickup_bonus + occlusion_pickup_bonus"
@@ -105,11 +114,12 @@ MAX_PLAUSIBLE_EXP_GAIN = 15.0
 # intentionally easy to tune after a longer recording.
 MODE_WEIGHTS = {
     MODE_DODGE: RewardWeights(
-        hp_loss=1.8, exp_gain=2.0, time=0.04, level_up=25.0, death=150.0,
+        hp_loss=4.5, exp_gain=2.0, time=0.04, level_up=25.0, death=250.0,
         no_kill_grace=7.0, no_kill_rate=0.00175, no_kill_accel=0.00006,
-        engage_bonus=0.002, clean_engage_bonus=0.007, clean_kill_bonus=3.5,
+        engage_bonus=0.002, clean_engage_bonus=0.015, clean_kill_bonus=6.0,
         whiff_penalty=0.50,
-        move_cost=0.006, pickup_bonus=0.25, occlusion_pickup_bonus=0.15),
+        move_cost=0.006, pickup_bonus=0.25, occlusion_pickup_bonus=0.15,
+        low_hp_threshold=55.0, low_hp_penalty=2.0),
     MODE_BERSERK: RewardWeights(
         hp_loss=0.10, exp_gain=3.5, time=0.12, level_up=40.0, death=60.0,
         no_kill_grace=6.0, no_kill_rate=0.002, no_kill_accel=0.00006,
@@ -139,7 +149,7 @@ def _is_level_up(prev_exp: float, exp: float) -> bool:
 
 
 def _base_terms(prev: object, curr: object, weights: RewardWeights,
-                dt: float) -> tuple[float, float, bool, float]:
+                dt: float) -> tuple[float, float, bool, float, float]:
     dt = max(0.0, float(dt))
     prev_hp = float(getattr(prev, "hp"))
     curr_hp = float(getattr(curr, "hp"))
@@ -156,8 +166,13 @@ def _base_terms(prev: object, curr: object, weights: RewardWeights,
             # progress.  The next normal observation continues from its own
             # real EXP value; we do not count the artificial recovery.
             exp_gain = 0.0
+    low_hp_penalty = 0.0
+    if weights.low_hp_threshold > 0.0 and curr_hp < weights.low_hp_threshold:
+        deficit = (weights.low_hp_threshold - curr_hp) / weights.low_hp_threshold
+        low_hp_penalty = weights.low_hp_penalty * max(0.0, deficit) * dt
     reward = (
         -weights.hp_loss * hp_loss
+        - low_hp_penalty
         + weights.exp_gain * exp_gain
         - weights.time * dt
     )
@@ -165,7 +180,7 @@ def _base_terms(prev: object, curr: object, weights: RewardWeights,
         reward += weights.level_up
     if curr_hp <= 0.0:
         reward -= weights.death
-    return float(reward), exp_gain, level_up, hp_loss
+    return float(reward), exp_gain, level_up, hp_loss, float(low_hp_penalty)
 
 
 def compute_reward(prev: object, curr: object, mode: str, dt: float) -> float:
@@ -210,6 +225,7 @@ class RewardTracker:
             "engage_steps": 0,
             "clean_engage_steps": 0,
             "hp_lost": 0.0,
+            "low_hp_penalty_total": 0.0,
             "exp_gain_total": 0.0,
             "no_kill_penalty_total": 0.0,
             "whiff_steps": 0,
@@ -229,7 +245,8 @@ class RewardTracker:
              occluded: bool = False) -> float:
         w = self.weights
         dt = max(0.0, float(dt))
-        base, exp_gain, level_up, hp_loss = _base_terms(prev, curr, w, dt)
+        base, exp_gain, level_up, hp_loss, low_hp_penalty = _base_terms(
+            prev, curr, w, dt)
         progress = bool(level_up or exp_gain > 1e-6)
         if now is None:
             self.since_progress += dt
@@ -265,10 +282,11 @@ class RewardTracker:
         elif hp_loss > 0.0:
             self.hp_lost_since_progress = True
         self.stats["hp_lost"] += hp_loss
+        self.stats["low_hp_penalty_total"] += low_hp_penalty
         self.stats["exp_gain_total"] += exp_gain
 
         engage_bonus = 0.0
-        attacking = str(action_name).startswith(ATTACK_ACTION_PREFIXES)
+        attacking = bool(action_name) and is_attack_action(str(action_name))
         if attacking and targets_in_range > 0:
             engage_bonus = w.engage_bonus
             self.stats["engage_steps"] += 1
@@ -285,7 +303,7 @@ class RewardTracker:
         pickup_count = max(0, int(pickups))
         pickup_bonus = w.pickup_bonus * pickup_count
         occlusion_pickup_bonus = 0.0
-        if occluded and str(action_name).startswith("pickup"):
+        if occluded and action_name and is_pickup_action(str(action_name)):
             occlusion_pickup_bonus = w.occlusion_pickup_bonus
             self.stats["occlusion_pickup_attempts"] += 1
 
@@ -300,10 +318,11 @@ class RewardTracker:
         self.stats["moved"] += moved
         self.stats["route_cost_total"] += route_cost
         self.stats["pickups"] += pickup_count
-        if str(action_name).startswith("pickup"):
+        if action_name and is_pickup_action(str(action_name)):
             self.stats["pickup_attempts"] += 1
         self.last_breakdown = {
             "base": float(base),
+            "low_hp_penalty": float(low_hp_penalty),
             "no_kill_penalty": float(no_kill_penalty),
             "clean_kill_bonus": float(clean_kill_bonus),
             "engage_bonus": float(engage_bonus),

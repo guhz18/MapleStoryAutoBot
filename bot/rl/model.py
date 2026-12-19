@@ -8,7 +8,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from bot.rl.actions import ACTION_NAMES, N_ACTIONS
+from bot.rl.actions import ACTION_NAMES, ACTION_PRIOR_BASES, N_ACTIONS
 from bot.rl.history import history_tier
 
 MODEL_FORMAT = "msab-rl-model-v1"
@@ -159,8 +159,18 @@ def load_checkpoint(path: str | Path, *,
         payload = torch.load(Path(path), map_location="cpu")
     if not isinstance(payload, dict) or payload.get("format") != MODEL_FORMAT:
         raise ValueError("not a supported RL combat checkpoint")
-    if tuple(payload.get("action_names", ())) != ACTION_NAMES:
-        raise ValueError("checkpoint action map does not match this code")
+    stored_names = tuple(payload.get("action_names", ()))
+    expand_actions = stored_names != ACTION_NAMES
+    if expand_actions:
+        # Older checkpoints predate the compound (jump+Up, jump+attack,
+        # pickup-while-moving) action rows.  They are still excellent
+        # image/HP/M P encoders, so warm-start rather than throw them away:
+        # keep every old row and initialize each new combo from the average
+        # of its component actions.  Reject genuinely different action maps.
+        if (not stored_names
+                or tuple(ACTION_NAMES[:len(stored_names)]) != stored_names
+                or len(stored_names) != int(payload.get("n_actions", -1))):
+            raise ValueError("checkpoint action map does not match this code")
     state_dict = payload.get("state_dict", {})
     first_conv = state_dict.get("conv.0.weight") if isinstance(state_dict, dict) else None
     stored_channels = payload.get("input_channels")
@@ -178,6 +188,67 @@ def load_checkpoint(path: str | Path, *,
         input_channels=input_channels,
         history_frames=history_frames,
     )
+    if expand_actions:
+        old_n = int(payload["n_actions"])
+        old_aux = int(payload["aux_dim"])
+        if old_aux != 2 + old_n:
+            raise ValueError(
+                "checkpoint auxiliary dimension does not match its old action map")
+        old_state = payload.get("state_dict", {})
+        if "trunk.0.weight" not in old_state or "actor.weight" not in old_state:
+            raise ValueError("checkpoint has no compatible action head")
+        upgraded = SmallActorCritic(
+            n_actions=N_ACTIONS,
+            aux_dim=2 + N_ACTIONS,
+            input_height=int(payload["input_height"]),
+            input_width=int(payload["input_width"]),
+            channels=int(payload.get("channels", 16)),
+            input_channels=input_channels,
+            history_frames=history_frames,
+        )
+        with torch.no_grad():
+            old_sd = old_state
+            new_sd = upgraded.state_dict()
+            for name, old_value in old_sd.items():
+                if name in ("trunk.0.weight", "actor.weight", "actor.bias"):
+                    continue
+                if name in new_sd and new_sd[name].shape == old_value.shape:
+                    new_sd[name] = old_value.clone()
+            old_trunk = old_sd["trunk.0.weight"]
+            flat_dim = int(old_trunk.shape[1]) - old_aux
+            if flat_dim <= 0:
+                raise ValueError("checkpoint trunk has no image features")
+            new_trunk = new_sd["trunk.0.weight"]
+            new_trunk.zero_()
+            new_trunk[:, :flat_dim] = old_trunk[:, :flat_dim]
+            new_trunk[:, flat_dim:flat_dim + old_aux] = old_trunk[
+                :, flat_dim:flat_dim + old_aux]
+            old_actor_w = old_sd["actor.weight"]
+            old_actor_b = old_sd["actor.bias"]
+            new_actor_w = new_sd["actor.weight"]
+            new_actor_b = new_sd["actor.bias"]
+            new_actor_w[:old_n] = old_actor_w[:old_n]
+            new_actor_b[:old_n] = old_actor_b[:old_n]
+            old_name_index = {name: i for i, name in enumerate(stored_names)}
+            for index in range(old_n, N_ACTIONS):
+                bases = [
+                    old_name_index[base]
+                    for base in ACTION_PRIOR_BASES.get(ACTION_NAMES[index], ())
+                    if base in old_name_index
+                ]
+                if not bases:
+                    continue
+                new_actor_w[index] = old_actor_w[bases].mean(dim=0)
+                new_actor_b[index] = old_actor_b[bases].mean()
+        upgraded.load_state_dict(new_sd)
+        upgraded.to(device)
+        upgraded.eval()
+        migrated_payload = dict(payload)
+        migrated_payload["action_names"] = list(ACTION_NAMES)
+        migrated_payload["n_actions"] = N_ACTIONS
+        migrated_payload["aux_dim"] = 2 + N_ACTIONS
+        migrated_payload["action_space_migrated_from"] = list(stored_names)
+        return upgraded, migrated_payload
     model.load_state_dict(payload["state_dict"])
     model.to(device)
     model.eval()

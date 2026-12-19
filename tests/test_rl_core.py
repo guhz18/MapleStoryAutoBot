@@ -59,11 +59,17 @@ def test_action_map_is_stable():
         "strong_attack_hold", "strong_attack_tap",
         "group_attack_hold", "group_attack_tap",
         "pickup", "pickup_burst",
+        "left_jump", "right_jump", "jump_up",
+        "left_jump_up", "right_jump_up",
+        "left_jump_normal_attack", "right_jump_normal_attack",
+        "left_jump_strong_attack", "right_jump_strong_attack",
+        "left_jump_group_attack", "right_jump_group_attack",
+        "pickup_while_moving", "pickup_burst_while_moving",
     }
     # Potions, drop, sitting and buffs still belong to the safety layer.
     assert "drop" not in ACTION_NAMES
     assert "drink_hp" not in ACTION_NAMES
-    assert len(ACTION_NAMES) == 14
+    assert len(ACTION_NAMES) == 27
 
 
 def test_legacy_action_mapping():
@@ -124,6 +130,44 @@ def test_key_controller_taps_attacks_and_jump():
         ("tap", "strong_attack", 0.06),
         ("tap", "group_attack", 0.06),
     ]
+
+
+def test_key_controller_executes_jump_rope_and_jump_attack_combos():
+    io = _FakeIO()
+    sleeps = []
+    controller = KeyController(io, sleep=sleeps.append)
+
+    controller.apply(ACTION_INDEX["left_jump"])
+    assert controller.held_keys == {"left"}
+    assert io.events[-2:] == [("down", "left"), ("tap", "jump", 0.06)]
+
+    controller.apply(ACTION_INDEX["left_jump_up"])
+    assert controller.held_keys == {"left", "up"}
+    assert io.events[-2:] == [("tap", "jump", 0.06), ("down", "up")]
+    assert sleeps == [0.06, 0.26]
+
+    controller.apply(ACTION_INDEX["noop"])
+    assert controller.held_keys == set()
+
+    io2 = _FakeIO()
+    attack = KeyController(io2, sleep=lambda _seconds: None)
+    attack.apply(ACTION_INDEX["left_jump_normal_attack"])
+    assert attack.held_keys == {"left", "normal_attack"}
+    assert io2.events == [
+        ("down", "left"), ("tap", "jump", 0.06), ("down", "normal_attack"),
+    ]
+
+
+def test_pickup_while_moving_preserves_the_held_movement_key():
+    io = _FakeIO()
+    controller = KeyController(io, sleep=lambda _seconds: None)
+    controller.apply(ACTION_INDEX["left"])
+    io.events.clear()
+    controller.apply(ACTION_INDEX["pickup_while_moving"])
+    assert controller.held_keys == {"left"}
+    assert io.events == [("tap", "pickup", 0.06)]
+    controller.apply(ACTION_INDEX["noop"])
+    assert controller.held_keys == set()
     assert controller.held_keys == set()
 
 
@@ -246,7 +290,7 @@ def test_reward_tracker_pays_clean_kill_bonus_only_without_damage():
     before = SimpleNamespace(hp=100, mp=100, exp=10.0)
     killed = SimpleNamespace(hp=100, mp=100, exp=10.4)
     reward = tracker.step(before, killed, 1.0)
-    assert tracker.last_breakdown["clean_kill_bonus"] == pytest.approx(3.5)
+    assert tracker.last_breakdown["clean_kill_bonus"] == pytest.approx(6.0)
     assert tracker.stats["clean_kills"] == 1
     assert reward > 0.0
 
@@ -276,7 +320,7 @@ def test_reward_tracker_incentivizes_clean_attacks_in_range():
     kept = SimpleNamespace(hp=100, mp=100, exp=10.0)
     tracker.step(before, kept, 0.1, action_name="normal_attack_hold",
                  targets_in_range=1)
-    assert tracker.last_breakdown["engage_bonus"] == pytest.approx(0.009)
+    assert tracker.last_breakdown["engage_bonus"] == pytest.approx(0.017)
     assert tracker.stats["engage_steps"] == 1
     assert tracker.stats["clean_engage_steps"] == 1
 
@@ -293,6 +337,41 @@ def test_reward_tracker_incentivizes_clean_attacks_in_range():
     moving.step(before, kept, 0.1, action_name="left", targets_in_range=0)
     assert moving.last_breakdown["whiff_penalty"] == 0.0
     assert moving.stats["whiff_steps"] == 0
+
+
+def test_dodge_low_hp_threshold_penalizes_the_deficit():
+    tracker = RewardTracker(MODE_DODGE)
+    low = SimpleNamespace(hp=40, mp=100, exp=10.0)
+    tracker.step(low, low, 1.0)
+    expected = 2.0 * (55.0 - 40.0) / 55.0
+    assert tracker.last_breakdown["low_hp_penalty"] == pytest.approx(expected)
+    assert tracker.stats["low_hp_penalty_total"] == pytest.approx(expected)
+    assert tracker.stats["hp_lost"] == 0.0
+
+    at_threshold = RewardTracker(MODE_DODGE)
+    safe = SimpleNamespace(hp=55, mp=100, exp=10.0)
+    at_threshold.step(safe, safe, 1.0)
+    assert at_threshold.last_breakdown["low_hp_penalty"] == 0.0
+
+    balanced = RewardTracker(MODE_BALANCED)
+    balanced.step(low, low, 1.0)
+    assert balanced.last_breakdown["low_hp_penalty"] == 0.0
+
+
+def test_jump_attack_combos_count_as_attacks_and_pickup_preserves_movement():
+    tracker = RewardTracker(MODE_DODGE)
+    before = SimpleNamespace(hp=100, mp=100, exp=10.0)
+    kept = SimpleNamespace(hp=100, mp=100, exp=10.0)
+    tracker.step(before, kept, 0.1,
+                 action_name="left_jump_strong_attack", targets_in_range=1)
+    assert tracker.stats["engage_steps"] == 1
+    assert tracker.last_breakdown["engage_bonus"] == pytest.approx(0.017)
+
+    pickup = RewardTracker(MODE_DODGE)
+    pickup.step(before, kept, 0.1,
+                action_name="pickup_while_moving", occluded=True)
+    assert pickup.stats["pickup_attempts"] == 1
+    assert pickup.last_breakdown["occlusion_pickup_bonus"] == pytest.approx(0.15)
 
 
 def test_reward_tracker_pays_pickup_bonus_and_records_attempts():
@@ -356,6 +435,31 @@ def test_dataset_roundtrip(tmp_path):
     assert np.array_equal(loaded.images, images)
     assert loaded.logprobs is not None and loaded.values is not None
     assert list(iter_episode_paths(tmp_path)) == [path]
+
+
+def test_legacy_rollout_one_hot_vector_is_padded_for_new_combos(tmp_path):
+    old_names = list(ACTION_NAMES[:14])
+    images = np.zeros((2, 72, 96, 3), dtype=np.uint8)
+    aux = np.zeros((2, 2 + len(old_names)), dtype=np.float32)
+    aux[:, 0] = 0.75
+    aux[:, 1] = 0.25
+    aux[0, 2 + ACTION_INDEX["left"]] = 1.0
+    episode = Episode(
+        images=images,
+        aux=aux,
+        actions=np.array([ACTION_INDEX["left"], ACTION_INDEX["jump"]],
+                         dtype=np.int64),
+        rewards=np.zeros(2, dtype=np.float32),
+        dones=np.array([False, True], dtype=bool),
+        metadata={"action_names": old_names, "source": "rl"},
+    )
+    path = save_episode(tmp_path / "episode_000001", episode)
+    loaded = load_episode(path)
+    assert loaded.aux.shape == (2, 2 + len(ACTION_NAMES))
+    assert np.array_equal(loaded.aux[:, :2 + len(old_names)], aux)
+    assert np.all(loaded.aux[:, 2 + len(old_names):] == 0.0)
+    assert loaded.actions.tolist() == episode.actions.tolist()
+    assert loaded.metadata["original_action_names"] == old_names
 
 
 def test_rollout_recorder_flushes_numbered_chunks(tmp_path):

@@ -5,10 +5,11 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from bot.rl.actions import ACTION_INDEX, N_ACTIONS
+from bot.rl.actions import ACTION_INDEX, ACTION_NAMES, N_ACTIONS
 from bot.rl.bc import BCConfig, train_behavior_cloning
 from bot.rl.data import Episode, iter_episode_paths, load_episode
 from bot.rl.model import (
+    MODEL_FORMAT,
     SmallActorCritic,
     aux_to_tensor,
     image_to_tensor,
@@ -61,6 +62,46 @@ def test_checkpoint_roundtrip(tmp_path):
     assert payload["mode"] == "balanced"
     assert payload["input_height"] == 36
     assert payload["metadata"]["note"] == "test"
+
+
+def test_legacy_action_head_warm_starts_combo_actions(tmp_path):
+    old_names = tuple(ACTION_NAMES[:14])
+    old_n = len(old_names)
+    old_model = SmallActorCritic(n_actions=old_n, aux_dim=2 + old_n)
+    old_payload = {
+        "format": MODEL_FORMAT,
+        "state_dict": old_model.state_dict(),
+        "n_actions": old_n,
+        "aux_dim": 2 + old_n,
+        "input_height": old_model.input_height,
+        "input_width": old_model.input_width,
+        "input_channels": old_model.input_channels,
+        "history_frames": old_model.history_frames,
+        "channels": old_model.channels,
+        "action_names": list(old_names),
+        "mode": "balanced",
+    }
+    path = tmp_path / "legacy.pt"
+    torch.save(old_payload, path)
+
+    upgraded, payload = load_checkpoint(path)
+    assert upgraded.n_actions == N_ACTIONS
+    assert upgraded.aux_dim == 2 + N_ACTIONS
+    assert payload["action_names"] == list(ACTION_NAMES)
+    assert payload["action_space_migrated_from"] == list(old_names)
+
+    # Old image/aux columns and every old action row are preserved exactly
+    # when the new action one-hot columns are zero.
+    image = torch.rand(1, 3, old_model.input_height, old_model.input_width)
+    aux_old = torch.zeros(1, 2 + old_n)
+    aux_old[0, :2] = torch.tensor([0.7, 0.3])
+    aux_old[0, 2 + ACTION_INDEX["left"]] = 1.0
+    aux_new = torch.zeros(1, 2 + N_ACTIONS)
+    aux_new[:, :2 + old_n] = aux_old
+    with torch.inference_mode():
+        before = old_model.policy_logits(image, aux_old)
+        after = upgraded.policy_logits(image, aux_new)
+    assert torch.allclose(after[:, :old_n], before, atol=1e-6)
 
 
 def test_gae_matches_reference_calculation():

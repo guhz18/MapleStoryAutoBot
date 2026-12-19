@@ -377,6 +377,7 @@ def _cycle_command(args, policy: Path, record_dir: Path, output: Path) -> list[s
         "--mode", args.mode,
         "--seconds", str(float(args.seconds)),
         "--history-interval", str(float(args.history_interval)),
+        "--action-interval", str(float(args.action_interval)),
         "--record-dir", str(record_dir),
         "--output", str(output),
         "--epochs", str(int(args.epochs)),
@@ -412,7 +413,10 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--mode", choices=("balanced", "dodge", "berserk"),
                     default="balanced")
     ap.add_argument("--seconds", type=float, default=1800.0)
-    ap.add_argument("--history-interval", type=float, default=0.10)
+    ap.add_argument("--history-interval", type=float, default=None,
+                    help="motion-history spacing; dodge defaults to 0.05")
+    ap.add_argument("--action-interval", type=float, default=None,
+                    help="minimum action hold; dodge defaults to 0.06")
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--lr", type=float, default=1e-4)
@@ -441,7 +445,12 @@ def parse_args() -> argparse.Namespace:
         ROOT / "bot" / "logs" / f"rl_flywheel_{start_stamp}.log"))
     ap.add_argument("--fresh", action="store_true",
                     help="reset cycle/history; required with --policy for a new wheel")
-    return ap.parse_args()
+    args = ap.parse_args()
+    if args.history_interval is None:
+        args.history_interval = 0.05 if args.mode == "dodge" else 0.10
+    if args.action_interval is None:
+        args.action_interval = 0.06 if args.mode == "dodge" else 0.10
+    return args
 
 
 def main() -> int:
