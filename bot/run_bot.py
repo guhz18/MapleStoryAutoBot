@@ -1584,7 +1584,10 @@ class LiveBot:
         self.release_ctrl()
         self.log("recovery: on top platform, descending to second floor")
         looted_aframe = False
-        for attempt in range(16):
+        # The active channel-spawn portal is at dot x≈137 rather than the old
+        # x≈119; 16 tiny taps did not reach the descent rope at x≈94.  Walk
+        # farther before giving up.
+        for attempt in range(40):
             d = self.read_dot()
             y = d[1]
             if 145.0 <= y <= 155.0:
@@ -1604,10 +1607,10 @@ class LiveBot:
                     self.sitting = False
                     return True
                 continue
-            if 120.0 <= y <= 132.0:
+            if 117.0 <= y <= 132.0:
                 if abs(94.0 - d[0]) > 0.75:
                     direction = "left" if d[0] > 94.0 else "right"
-                    duration = min(0.14, max(0.035, abs(94.0 - d[0]) * 0.06))
+                    duration = min(0.30, max(0.035, abs(94.0 - d[0]) * 0.06))
                     self.io.tap(direction, duration, 0.15)
                     self.sitting = False
                     continue
