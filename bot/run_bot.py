@@ -1437,8 +1437,8 @@ class LiveBot:
                 self.sitting = False
                 self.log(f"recovery complete at {tuple(round(v, 2) for v in d)}")
                 return True
-            if (abs(d[0] - GROUND_ROPE_X) <= 4.0
-                    and 156.5 <= y <= 204.5):
+            if (abs(d[0] - GROUND_ROPE_X) <= 1.0
+                    and 156.5 <= y < 191.5):
                 # The minimap y band alone cannot distinguish a hanging
                 # character from a ground step.  The screenshot at
                 # (109,185.5) showed the character on the rope while the old
