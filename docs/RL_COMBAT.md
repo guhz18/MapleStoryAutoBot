@@ -375,5 +375,12 @@ RL 目录里的 `summary_*.json` 含击杀、干净击杀、掉血、无击杀�
   导致 EXP 瞬时误读 1.61% 并在下一帧恢复，产生 31.72 点的假进度和 `reward=78.96`
   的离群 transition，抬高了本组 PPO value loss (5.65)。已加入非升级单步 EXP
   跳变 >15 点的 HUD 噪声防护；下一组需补药并重新采集。最终验收仍未完成。
+- 补药后重跑了干净训练链：第一组干净 seed 采集 1,656 transitions、9 次进度、
+  HP 损失 70、空击 143/1180，PPO 得 `balanced_motion_ppo_002.pt`（value loss
+  1.67）。第二组用 `ppo_002` 评估，2,041 transitions、10 次进度、HP 损失 104、
+  空击 134/1440（9.3%），得到 `balanced_motion_ppo_003.pt`（value loss 5.12）。
+  PPO 002 降低了空击率，但进度/HP 未明显改善，仍未达到验收目标。第二组期间
+  补药后增加药水延迟确认窗口，避免了上一组“红药耗尽”的误判；角色结束时又落在
+  右侧管道 ground-right 口袋，需要用户恢复到可战斗层后继续。PPO 003 尚未评估。
 - `scripts/rl_ppo_cycle.py` 把采集 + PPO 串成一条命令；用法见
   `RL_TRAINING_DASHBOARD.md` 第 5 节。

@@ -1292,6 +1292,24 @@ class LiveBot:
                 self.sitting = False
                 continue
             if 197.8 < y <= 204.5:
+                if d[0] > 120.0:
+                    # A fall into the right-hand pipe pocket stops normal
+                    # ground walking: Left is blocked by the pipe lip.  A
+                    # straight-left jump also fails.  Jump vertically first,
+                    # then move left at the apex to clear the lip.  Stop
+                    # using this trick before x≈120 so we do not overshoot
+                    # into the narrower x≈109 nook, where the old walk-and-
+                    # hop recovery cannot get out.
+                    self.log(f"recovery[{attempt}]: ground-right pipe pocket at "
+                             f"{tuple(round(v, 2) for v in d)}; apex-jump left")
+                    self.io.tap("alt", 0.08, 0.0)
+                    time.sleep(0.35)
+                    self.io.key_down("left")
+                    time.sleep(1.15)
+                    self.io.key_up("left")
+                    time.sleep(0.5)
+                    self.sitting = False
+                    continue
                 # Ground-right: walk left until the step blocks us, then jump
                 # left while still holding Left to climb onto ground-middle.
                 self.log(f"recovery[{attempt}]: ground-right at {tuple(round(v, 2) for v in d)}; walking to step and hopping")
@@ -1735,6 +1753,19 @@ class LiveBot:
                                       foreground=True, player=new.player,
                                       monsters=new.monsters, timestamp=time.time())
                     self.last_obs = new
+            if new.hp <= before:
+                # A server lag spike can delay the visible potion result by
+                # much more than the usual half second.  Do not permanently
+                # mark a large stack as empty until a slower confirmation
+                # window also fails; otherwise a single laggy attempt sends
+                # the bot to the bottom floor for minutes.
+                time.sleep(self.jitter(1.0, 0.25, lo=0.75))
+                _img3, hp4, mp4, exp4 = self.observe_hud()
+                if hp4 > before:
+                    new = Observation(dot=new.dot, hp=hp4, mp=mp4, exp=exp4,
+                                      foreground=True, player=new.player,
+                                      monsters=new.monsters, timestamp=time.time())
+                    self.last_obs = new
             if new.hp > before:
                 self.potions_used += 1
                 self.potion_failures = 0
@@ -1782,6 +1813,15 @@ class LiveBot:
                 _img2, hp3, mp3, exp3 = self.observe_hud()
                 if mp3 > before:
                     new = Observation(dot=new.dot, hp=hp3, mp=mp3, exp=exp3,
+                                      foreground=True, player=new.player,
+                                      monsters=new.monsters, timestamp=time.time())
+                    self.last_obs = new
+            if new.mp <= before:
+                # Same delayed-confirmation protection for blue potions.
+                time.sleep(self.jitter(1.0, 0.25, lo=0.75))
+                _img3, hp4, mp4, exp4 = self.observe_hud()
+                if mp4 > before:
+                    new = Observation(dot=new.dot, hp=hp4, mp=mp4, exp=exp4,
                                       foreground=True, player=new.player,
                                       monsters=new.monsters, timestamp=time.time())
                     self.last_obs = new

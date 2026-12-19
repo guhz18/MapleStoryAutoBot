@@ -368,8 +368,11 @@ function rolloutCard(data) {
   const parts = status.last_reward_parts || {};
   const partRows = Object.entries(parts).map(([key, value]) =>
     '<tr><td class="term">' + esc(key) + '</td><td class="num">' + esc(num(value, 4)) + '</td></tr>').join("");
+  const attackSteps = Number(tracker.engage_steps || 0) + Number(tracker.whiff_steps || 0);
+  const whiffRate = attackSteps > 0 ? Number(tracker.whiff_steps || 0) / attackSteps : 0;
   return '<section class="card"><h2>Live rollout / 实时采集 <span class="tag">' + esc(status.mode || "—") + '</span><span class="status-chip ' + statusClass(status) + '">' + esc(statusText(status)) + '</span></h2>' +
-    '<div class="sub">policy · ' + esc(status.policy || "—") + ' · deterministic=' + esc(String(status.deterministic ?? false)) + '</div>' +
+    '<div class="sub">policy · ' + esc(status.policy || "—") + ' · deterministic=' + esc(String(status.deterministic ?? false)) +
+    ' · 空击率 ' + (whiffRate * 100).toFixed(1) + '% (' + esc(num(tracker.whiff_steps || 0, 0)) + '/' + esc(num(attackSteps, 0)) + ' 次攻击)</div>' +
     '<div class="metrics">' + cards + '</div>' +
     '<div class="metrics" style="margin-top:12px">' + charts + '</div>' +
     (partRows ? '<div class="table-wrap" style="margin-top:14px"><table><tr><th>last reward part</th><th>value</th></tr>' + partRows + '</table></div>' : '') +
