@@ -1416,6 +1416,11 @@ class LiveBot:
             # never be mistaken for the ground-middle step.
             d, stable = self.stable_dot()
             y = d[1]
+            if 145.0 <= y <= 155.0:
+                time.sleep(0.3)
+                self.sitting = False
+                self.log(f"recovery complete on second floor at {tuple(round(v, 2) for v in d)}")
+                return True
             if 166.5 <= y <= 180.5:
                 time.sleep(0.5)
                 self.sitting = False
@@ -1423,6 +1428,28 @@ class LiveBot:
                 return True
             if not (184.0 <= y <= 204.5):
                 time.sleep(0.2)
+                continue
+            if (abs(d[0] - GROUND_ROPE_X) <= 4.0
+                    and 156.5 <= y < 184.0):
+                # The minimap y band alone cannot distinguish a hanging
+                # character from a ground step.  The screenshot at
+                # (109,185.5) showed the character on the rope while the old
+                # recovery held Right forever.  Climb the rope until it
+                # reaches a supported huntable floor.
+                self.log(f"recovery[{attempt}]: hanging on the ground rope at "
+                         f"{tuple(round(v, 2) for v in d)}; climbing up")
+                self.io.key_down("up")
+                try:
+                    t0 = time.time()
+                    while time.time() - t0 < 2.5:
+                        time.sleep(0.06)
+                        d = self.read_dot()
+                        if d[1] <= 180.5:
+                            break
+                finally:
+                    self.io.key_up("up")
+                time.sleep(0.25)
+                self.sitting = False
                 continue
             if 184.0 <= y <= 191.5:
                 # Ground-left: walk right off the first step onto ground-middle.
@@ -1440,7 +1467,7 @@ class LiveBot:
                 time.sleep(0.4)
                 self.sitting = False
                 continue
-            if 197.8 < y <= 204.5:
+            if 197.0 < y <= 204.5:
                 if d[0] > 120.0:
                     # A fall into the right-hand pipe pocket stops normal
                     # ground walking: Left is blocked by the pipe lip.  A
@@ -1486,7 +1513,7 @@ class LiveBot:
                 time.sleep(0.4)
                 self.sitting = False
                 continue
-            if 191.5 < y <= 197.8:
+            if 191.5 < y <= 197.0:
                 if d[0] > 110.5:
                     # Foothold on top of the grey pipe / debris above the
                     # right-hand ground.  Walk off its left end and fall to
@@ -2129,6 +2156,11 @@ class LiveBot:
 
     # ------------------------------------------------------------------ main
     def run(self) -> int:
+        try:
+            if self.io.ensure_window_on_screen():
+                self.log("startup: recentered game window")
+        except Exception as exc:
+            self.log(f"startup window recenter failed: {type(exc).__name__}: {exc}")
         self.io.focus(settle=0.2)
         # Check the map title before observe(): on the parent construction map
         # the hidden-map minimap dot can be absent, and observe() would raise
@@ -2168,7 +2200,24 @@ class LiveBot:
                 self.log("startup map guard: still not in the hidden map; "
                          "refusing to start RL on the wrong map")
                 return 2
-        img, obs = self.observe()
+        img = obs = None
+        for _attempt in range(4):
+            try:
+                img, obs = self.observe()
+                break
+            except LieDetectorDetected:
+                raise
+            except Exception as exc:
+                self.log(f"startup observation failed: "
+                         f"{type(exc).__name__}: {exc}")
+                time.sleep(0.4)
+                try:
+                    self.io.focus(settle=0.05)
+                except Exception:
+                    pass
+        if obs is None:
+            self.log("startup observation failed after retries; aborting this rollout")
+            return 2
         self.last_obs = obs
         if not _hidden_map_title_visible(img):
             # Do not mistake a map-loading frame for a different map.  The
@@ -2790,6 +2839,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--construction-route", action="store_true",
                     help="experimental: run the minimap-feedback construction site "
                          "climb toward the hidden map and exit")
+    ap.add_argument("--window-diag", action="store_true",
+                    help="print elevated game-window geometry and capture a test frame")
     ap.add_argument("--lie-jail-timeout", type=float, default=900.0,
                     help="seconds to wait for the Truth Booth aftermath and "
                          "account warning after a recoverable lie failure")
@@ -3202,6 +3253,37 @@ if __name__ == "__main__":
     bot = None
     try:
         args = parse_args()
+        if args.window_diag:
+            import ctypes
+            from ctypes import wintypes
+            from bot.winio import GameIO, user32
+
+            io = GameIO()
+            wr = wintypes.RECT()
+            user32.GetWindowRect(io.hwnd, ctypes.byref(wr))
+            print(json.dumps({
+                "hwnd": int(io.hwnd), "client": tuple(io.client),
+                "foreground": bool(io.is_foreground()),
+                "iconic": bool(user32.IsIconic(io.hwnd)),
+                "window_rect": (wr.left, wr.top, wr.right, wr.bottom),
+            }), flush=True)
+            moved = io.ensure_window_on_screen()
+            user32.GetWindowRect(io.hwnd, ctypes.byref(wr))
+            print(json.dumps({
+                "recentered": bool(moved),
+                "client_after": tuple(io.client),
+                "window_rect_after": (wr.left, wr.top, wr.right, wr.bottom),
+            }), flush=True)
+            io.focus(settle=0.4)
+            io.update_rect()
+            print(json.dumps({
+                "foreground": bool(io.is_foreground()),
+                "iconic": bool(user32.IsIconic(io.hwnd)),
+                "client": tuple(io.client),
+            }), flush=True)
+            io.capture(focus=False).save(
+                str(CAPTURE_DIR / "window_diag.png"))
+            sys.exit(0)
         if args.construction_route:
             from bot.construction_route import run_route
             sys.exit(run_route())

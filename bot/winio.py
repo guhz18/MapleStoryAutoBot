@@ -192,6 +192,10 @@ class GameIO:
             self.hwnd, 0, x, y, 0, 0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
         ))
+        # Give the client one frame at the new position before any capture;
+        # capturing immediately after a cross-screen move can return black.
+        if moved:
+            time.sleep(0.25)
         self.update_rect()
         return moved
 
