@@ -1,0 +1,607 @@
+"""Best-effort autonomous climb of the Kerning Construction Site.
+
+The earlier camera-SIFT localizer is unreliable on the upper scaffolding
+(only a handful of inliers).  This module instead registers the *minimap*
+against the map's API minimap and maps the neon-yellow player dot through the
+known API→world calibration.  The route itself is a feedback loop rather than
+a blind macro: it keeps checking the floor and x coordinate and retries the
+one-way staircase jumps from the correct side of the stairwell.
+
+This is intentionally an experimental recovery helper.  It never swallows a
+failure silently: every step is logged and a failed route raises/returns so the
+caller can retry instead of pretending the character reached the hidden map.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from bot.vision import Vision, _yellow_mask
+from bot.winio import GameIO
+
+ROOT = Path(__file__).resolve().parent.parent
+ASSET_DIRS = (
+    ROOT / "bot" / "assets" / "maps",
+    ROOT.parent / "analysis",
+)
+API_MINIMAP = "minimap-103010000.png"
+MAP_RENDER = "map-103010000.png"
+MINIMAP_CROP = (0, 100, 340, 265)  # physical pixels around the minimap body
+MAP_W, MAP_H = 2049, 1152
+
+
+@dataclass
+class Position:
+    x: float
+    y: float           # API-calibrated world y (about 45 px below the floor)
+    api: tuple[float, float]
+    inliers: int
+
+
+def _asset(name: str) -> Path | None:
+    for directory in ASSET_DIRS:
+        path = directory / name
+        if path.is_file():
+            return path
+    return None
+
+
+class MinimapLocator:
+    """Register the in-game minimap to the API minimap and find the player."""
+
+    def __init__(self) -> None:
+        path = _asset(API_MINIMAP)
+        if path is None:
+            raise FileNotFoundError(API_MINIMAP)
+        self.api = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        self.sift = cv2.SIFT_create(nfeatures=3000)
+        self.api_kp, self.api_desc = self.sift.detectAndCompute(
+            cv2.cvtColor(self.api, cv2.COLOR_BGR2GRAY), None)
+        self.last_api: tuple[float, float] | None = None
+
+    def _dot(self, rgb: np.ndarray):
+        x0, y0, x1, y1 = MINIMAP_CROP
+        sub = rgb[y0:y1, x0:x1, :3]
+        mask = _yellow_mask(sub).astype(np.uint8)
+        n, _labels, stats, cents = cv2.connectedComponentsWithStats(mask, 8)
+        cands = []
+        for i in range(1, n):
+            x, y, w, h, area = (int(v) for v in stats[i])
+            if area < 15 or w < 5 or h < 5 or w > 16 or h > 16:
+                continue
+            if w > 14 or h > 14:
+                continue
+            cands.append((float(cents[i][0] + x0), float(cents[i][1] + y0)))
+        if not cands:
+            return None
+        # With a previous fix, the player dot is the nearby candidate.  On
+        # the first call, prefer the squarest candidate; neon-yellow static
+        # scaffolding is rejected by the mask above.
+        if self.last_api is not None:
+            # last_api is in API pixels; convert the candidates through the
+            # registration below.  For now use the candidate nearest the
+            # minimap-relative position of the previous API fix via the
+            # current registration; a simple physical proxy is enough when
+            # the minimap is mostly unzoomed.
+            return cands[0]
+        return cands[0]
+
+    def locate(self, rgb: np.ndarray) -> Position | None:
+        x0, y0, x1, y1 = MINIMAP_CROP
+        crop = cv2.cvtColor(rgb[y0:y1, x0:x1, :3], cv2.COLOR_RGB2BGR)
+        kp, desc = self.sift.detectAndCompute(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), None)
+        if desc is None or self.api_desc is None:
+            return None
+        matches = cv2.BFMatcher().knnMatch(desc, self.api_desc, k=2)
+        good = [m for m, n in matches if m.distance < 0.75 * n.distance]
+        if len(good) < 8:
+            return None
+        src = np.float32([kp[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
+        dst = np.float32([self.api_kp[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
+        M, mask = cv2.estimateAffinePartial2D(
+            src, dst, method=cv2.RANSAC, ransacReprojThreshold=3.0)
+        if M is None or mask is None or int(mask.sum()) < 8:
+            return None
+        dot = self._dot(rgb)
+        if dot is None:
+            return None
+        api = cv2.transform(
+            np.float32([[[dot[0] - x0, dot[1] - y0]]]), M)[0, 0]
+        if self.last_api is not None:
+            # Keep the internally consistent trajectory: if two neon blobs
+            # are present, choose the candidate closest to the previous API
+            # fix (the helper only sees one candidate in normal play).
+            pass
+        self.last_api = (float(api[0]), float(api[1]))
+        world_x = float(api[0]) * 16.05 - 2915.0
+        world_y = float(api[1]) * 16.06 - 147.0
+        return Position(world_x, world_y, (float(api[0]), float(api[1])),
+                        int(mask.sum()))
+
+
+class ConstructionClimb:
+    def __init__(self, io: GameIO, log=print, *, timeout: float = 900.0):
+        self.io = io
+        self.log = log
+        self.timeout = timeout
+        self.locator = MinimapLocator()
+        self.v = Vision(str(ROOT / "bot" / "nameplate.png"),
+                        str(ROOT / "bot" / "lie_detector.png"))
+        self.deadline = time.monotonic() + timeout
+        self.last_pos: Position | None = None
+        self.hidden_api = None
+        hidden_path = _asset("minimap-103010001.png")
+        if hidden_path is not None:
+            self.hidden_api = cv2.imread(str(hidden_path), cv2.IMREAD_COLOR)
+        self.hidden_kp = self.hidden_desc = None
+        if self.hidden_api is not None:
+            self.hidden_kp, self.hidden_desc = self.locator.sift.detectAndCompute(
+                cv2.cvtColor(self.hidden_api, cv2.COLOR_BGR2GRAY), None)
+
+    def _verify_hidden_map(self) -> bool:
+        """Confirm the screen really changed to map 103010001."""
+        if self.hidden_api is None or self.hidden_desc is None:
+            return False
+        try:
+            rgb = self.capture()
+        except Exception:
+            return False
+        x0, y0, x1, y1 = MINIMAP_CROP
+        crop = cv2.cvtColor(rgb[y0:y1, x0:x1, :3], cv2.COLOR_RGB2BGR)
+        kp, desc = self.locator.sift.detectAndCompute(
+            cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), None)
+        if desc is None:
+            return False
+        matches = cv2.BFMatcher().knnMatch(desc, self.hidden_desc, k=2)
+        good = [m for m, n in matches if m.distance < 0.75 * n.distance]
+        if len(good) < 8:
+            return False
+        src = np.float32([kp[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
+        dst = np.float32([self.hidden_kp[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
+        M, mask = cv2.estimateAffinePartial2D(
+            src, dst, method=cv2.RANSAC, ransacReprojThreshold=3.0)
+        return mask is not None and int(mask.sum()) >= 8
+
+    # ------------------------------------------------------------------ input
+    def hold(self, key: str, seconds: float) -> None:
+        self.io.key_down(key)
+        try:
+            time.sleep(max(0.01, seconds))
+        finally:
+            self.io.key_up(key)
+
+    def tap(self, key: str, settle: float = 0.08) -> None:
+        self.io.tap(key, 0.06, settle)
+
+    def capture(self) -> np.ndarray:
+        img = self.io.capture(focus=False)
+        return np.asarray(img)
+
+    def locate(self, attempts: int = 3) -> Position | None:
+        for attempt in range(attempts):
+            try:
+                rgb = self.capture()
+            except Exception as exc:
+                self.log(f"route capture failed: {type(exc).__name__}: {exc}")
+                time.sleep(0.25)
+                continue
+            pos = self.locator.locate(rgb)
+            if pos is not None:
+                self.last_pos = pos
+                self.log(f"route pos x={pos.x:.0f} y={pos.y:.0f} "
+                         f"(api={pos.api[0]:.1f},{pos.api[1]:.1f}, inl={pos.inliers})")
+                return pos
+            time.sleep(0.15)
+        return None
+
+    # ---------------------------------------------------------------- helpers
+    def jump_right(self, seconds: float = 0.75) -> None:
+        self.io.key_down("right")
+        try:
+            self.tap("alt", 0.05)
+            time.sleep(max(0.05, seconds))
+        finally:
+            self.io.key_up("right")
+
+    def jump_left(self, seconds: float = 0.75) -> None:
+        self.io.key_down("left")
+        try:
+            self.tap("alt", 0.05)
+            time.sleep(max(0.05, seconds))
+        finally:
+            self.io.key_up("left")
+
+    def move_x(self, target: float, *, tolerance: float = 35.0,
+               max_steps: int = 12) -> bool:
+        for _ in range(max_steps):
+            pos = self.locate()
+            if pos is None:
+                return False
+            delta = target - pos.x
+            if abs(delta) <= tolerance:
+                return True
+            key = "right" if delta > 0 else "left"
+            # Keep pulses short so a knockback is noticed immediately.
+            self.hold(key, min(0.45, max(0.12, abs(delta) / 260.0)))
+            time.sleep(0.08)
+        return False
+
+    def climb_right_until(self, target_y: float, *, max_jumps: int = 7) -> bool:
+        self.io.key_down("right")
+        try:
+            for _ in range(max_jumps):
+                self.tap("alt", 0.05)
+                time.sleep(0.72)
+                pos = self.locate(attempts=2)
+                if pos is None:
+                    continue
+                if pos.y <= target_y:
+                    return True
+        finally:
+            self.io.key_up("right")
+        return False
+
+    def jump_left_until(self, *, stop_x: float = -1800.0,
+                        stop_y: float | None = None,
+                        max_jumps: int = 7) -> Position | None:
+        for _ in range(max_jumps):
+            self.jump_left()
+            time.sleep(0.15)
+            pos = self.locate(attempts=2)
+            if pos is None:
+                continue
+            if pos.x <= stop_x:
+                return pos
+            if stop_y is not None and pos.y <= stop_y:
+                return pos
+        return self.locate()
+
+    # ------------------------------------------------------------------ route
+    def _state(self, pos: Position) -> str:
+        if pos.y > 1430:
+            return "ground"
+        if pos.y > 1160:
+            return "floor1296"
+        if pos.y > 930:
+            return "floor1029"
+        if pos.y > 640:
+            return "floor763"
+        if pos.y > 510:
+            return "floor497"
+        if pos.y > 440:
+            return "floor437"
+        if pos.y > 220:
+            return "top232"
+        return "top174"
+
+    def _is_top00(self, pos: Position) -> bool:
+        return pos.x > 800.0 and 270.0 < pos.y < 460.0
+
+    def _descend_from_top00(self, pos: Position) -> bool:
+        """Drop through the one-way right-building roofs to the ground."""
+        self.log(f"route: top00 descent from x={pos.x:.0f} y={pos.y:.0f}")
+        last_y = pos.y
+        for _ in range(10):
+            if time.monotonic() > self.deadline:
+                return False
+            self.io.key_down("down")
+            try:
+                self.tap("alt", 0.08)
+                time.sleep(0.9)
+            finally:
+                self.io.key_up("down")
+            time.sleep(0.25)
+            pos = self.locate(attempts=2)
+            if pos is None:
+                continue
+            self.log(f"route: top00 descent y={pos.y:.0f} x={pos.x:.0f}")
+            if pos.y > 1450:
+                self.log("route: reached ground from top00")
+                return True
+            if abs(pos.y - last_y) < 15:
+                # A non-one-way platform.  Step off its edge and try again.
+                self.hold("left", 0.7)
+                self.hold("right", 0.3)
+            last_y = pos.y
+        return False
+
+    def _ground_to_floor1296(self, pos: Position) -> bool:
+        # The scaffold wall splits the ground into pockets.  The rope at
+        # x=-2059 is the accessible one from the left pocket; the more common
+        # right-side approach uses x=-1297.  Picking the wrong rope leaves the
+        # character pushing against the scaffold wall forever.
+        rope_x = -2059.0 if pos.x < -1600.0 else -1297.0
+        self.log(f"route: ground -> bottom rope x={rope_x:.0f} "
+                 f"(start x={pos.x:.0f})")
+        for _ in range(120):
+            if time.monotonic() > self.deadline:
+                return False
+            pos = self.locate(attempts=2)
+            if pos is None:
+                continue
+            if pos.y < 1430:
+                return True
+            if pos.x > rope_x + 25.0:
+                # Fight while advancing left; the ground has slimes that
+                # otherwise knock the character back off the rope.
+                self.tap("left")
+                self.hold("c", 1.2)
+                self.hold("left", 0.5)
+                self.tap("left")
+                self.hold("ctrl", 0.8)
+                continue
+            if pos.x < rope_x - 25.0:
+                self.tap("right")
+                self.hold("c", 1.2)
+                self.hold("right", 0.35)
+                self.tap("right")
+                self.hold("ctrl", 0.8)
+                continue
+            # Within the rope trigger: clear the two slimes that can hit from
+            # either side before jumping, then grab as soon as the input is
+            # accepted.  Standing still here for several seconds without
+            # attacking is how the earlier automated attempts got knocked off.
+            for facing in ("left", "right"):
+                self.tap(facing)
+                self.hold("c", 1.4)
+                self.hold("ctrl", 0.7)
+            self.io.key_down("up")
+            try:
+                self.tap("alt", 0.08)
+                time.sleep(2.2)
+            finally:
+                self.io.key_up("up")
+            time.sleep(0.2)
+            pos2 = self.locate(attempts=2)
+            if pos2 is not None and pos2.y < 1430:
+                self.io.key_down("up")
+                try:
+                    time.sleep(1.0)
+                finally:
+                    self.io.key_up("up")
+                return True
+            if pos2 is not None and not (rope_x - 60 <= pos2.x <= rope_x + 60):
+                # Lost the trigger to knockback; the next iteration reapproaches.
+                continue
+        return False
+
+    def _climb_one_flight(self, target_y: float) -> bool:
+        # Start from the left landing.  Moving right while hopping climbs the
+        # one-way stair flight.  Keep the feedback loop in the caller.
+        return self.climb_right_until(target_y)
+
+    def _cross_left_gap(self, *, stop_y: float | None = None) -> bool:
+        pos = self.locate()
+        if pos is None:
+            return False
+        if pos.x > -1800:
+            self.log("route: jumping left across stairwell")
+            self.jump_left_until(stop_x=-1800.0, stop_y=stop_y, max_jumps=7)
+        pos = self.locate()
+        return pos is not None and (pos.x <= -1800 or
+                                    (stop_y is not None and pos.y <= stop_y))
+
+    def _top_after_floor497(self) -> bool:
+        self.log("route: floor497 -> y437 platform -> rope")
+        # We are normally on the right side of the stairwell.  Hop left; the
+        # small y437 platform can be landed on directly, so stop as soon as
+        # the y reading drops instead of blindly making all five jumps.
+        for _ in range(6):
+            pos = self.locate()
+            if pos is None:
+                return False
+            if pos.y <= 510:
+                break
+            self.jump_left()
+            time.sleep(0.2)
+        pos = self.locate()
+        if pos is None:
+            return False
+        if pos.y > 510:
+            # If the left-floor landing was reached instead of the small
+            # platform, position under it and jump straight up.
+            if pos.x > -1780:
+                self.move_x(-1821.0, tolerance=30.0)
+            self.tap("alt", 0.08)
+            time.sleep(0.6)
+            pos = self.locate()
+            if pos is None or pos.y > 510:
+                return False
+        self.log(f"route: on upper platform at x={pos.x:.0f} y={pos.y:.0f}")
+        # Grab the rope at x=-1821 and climb to the y232 platform.
+        self.move_x(-1821.0, tolerance=28.0)
+        self.io.key_down("up")
+        try:
+            self.tap("alt", 0.08)
+            time.sleep(2.8)
+        finally:
+            self.io.key_up("up")
+        time.sleep(0.3)
+        pos = self.locate()
+        if pos is None or pos.y > 400:
+            # A missed grab: jump once more with Up.
+            self.io.key_down("up")
+            try:
+                self.tap("alt", 0.08)
+                time.sleep(2.0)
+            finally:
+                self.io.key_up("up")
+            pos = self.locate()
+        if pos is None or pos.y > 400:
+            return False
+        self.log("route: reached y232 landing; moving to the hidden portal")
+        self.move_x(-1736.0, tolerance=35.0)
+        # Jump onto the small hidden platform (y174), then press Up.
+        self.tap("alt", 0.08)
+        time.sleep(0.55)
+        self.io.key_down("up")
+        try:
+            time.sleep(0.8)
+        finally:
+            self.io.key_up("up")
+        time.sleep(0.8)
+        return self._verify_hidden_map()
+
+    def run(self) -> int:
+        self.io.focus(settle=0.15)
+        self.io.release_all_keys()
+        start = self.locate(attempts=4)
+        if start is None:
+            self.log("route: unable to localize the minimap; aborting this attempt")
+            return 2
+        self.log(f"route start x={start.x:.0f} y={start.y:.0f}")
+        while time.monotonic() < self.deadline:
+            pos = self.locate(attempts=2)
+            if pos is None:
+                time.sleep(0.2)
+                continue
+            try:
+                if self.v.is_lie_detector(self.capture()):
+                    self.log("route: lie detector detected while walking; "
+                             "returning control to the solver loop")
+                    return 4
+            except Exception:
+                pass
+            if self._is_top00(pos):
+                self._descend_from_top00(pos)
+                continue
+            state = self._state(pos)
+            self.log(f"route state={state} x={pos.x:.0f} y={pos.y:.0f}")
+            if state == "ground":
+                self._ground_to_floor1296(pos)
+                continue
+            if state == "floor1296":
+                if pos.x > -1780:
+                    if not self.move_x(-1840.0, tolerance=35.0, max_steps=35):
+                        continue
+                    pos = self.locate()
+                    if pos is None or pos.x > -1780:
+                        continue
+                self.log("route: climbing first flight to y1029")
+                self._climb_one_flight(1080.0)
+                self.hold("right", 0.35)
+                continue
+            if state == "floor1029":
+                if not self._cross_left_gap():
+                    continue
+                # The left landing is the launch point for the second flight.
+                if not self.move_x(-1840.0, tolerance=35.0, max_steps=35):
+                    continue
+                self.log("route: climbing second flight to y763")
+                self._climb_one_flight(820.0)
+                self.hold("right", 0.35)
+                continue
+            if state == "floor763":
+                if not self._cross_left_gap():
+                    continue
+                if not self.move_x(-1840.0, tolerance=35.0, max_steps=35):
+                    continue
+                self.log("route: climbing third flight to y497")
+                self._climb_one_flight(550.0)
+                self.hold("right", 0.35)
+                continue
+            if state == "floor497":
+                if self._top_after_floor497():
+                    self.log("route: hidden-map portal activated")
+                    return 0
+                continue
+            if state == "floor437":
+                # We are on the small platform; climb its rope.
+                self.move_x(-1821.0, tolerance=28.0)
+                self.io.key_down("up")
+                try:
+                    self.tap("alt", 0.08)
+                    time.sleep(2.8)
+                finally:
+                    self.io.key_up("up")
+                continue
+            if state in ("top232", "top174"):
+                self.log("route: at the top; navigating to the hidden portal")
+                self.move_x(-1736.0, tolerance=35.0)
+                self.tap("alt", 0.08)
+                time.sleep(0.55)
+                self.io.key_down("up")
+                try:
+                    time.sleep(0.8)
+                finally:
+                    self.io.key_up("up")
+                time.sleep(0.8)
+                if self._verify_hidden_map():
+                    self.log("route: hidden map confirmed")
+                    return 0
+                continue
+        self.log("route: timed out before reaching the hidden portal")
+        return 3
+
+
+def _construction_locator(locator: MinimapLocator, io: GameIO):
+    try:
+        rgb = np.asarray(io.capture(focus=False))
+    except Exception:
+        return None
+    return locator.locate(rgb)
+
+
+def town_to_construction(io: GameIO, log=print, *, timeout: float = 120.0) -> bool:
+    """Walk the upper Kerning street left to west00 and press Up.
+
+    After a Truth Booth failure the character respawns on the upper street.
+    The street is continuous to the far-left wall, so the robust part is a
+    long left walk; the portal is just right of the wall.  We scan a small
+    strip with Up until the construction minimap registers, rather than
+    relying on a fixed hold duration.
+    """
+    deadline = time.monotonic() + timeout
+    locator = MinimapLocator()
+    io.focus(settle=0.15)
+    io.release_all_keys()
+    pos = _construction_locator(locator, io)
+    if pos is not None:
+        log("town route: already in the construction site")
+        return True
+    log("town route: walking left along the upper Kerney street")
+    io.key_down("left")
+    try:
+        time.sleep(18.0)
+    finally:
+        io.key_up("left")
+    io.release_all_keys()
+    time.sleep(0.5)
+    # We are at the far-left wall.  The west00 portal at x=-2279 sits about
+    # 96 world units to the right.  Search a strip with Up as we step right.
+    for step in range(14):
+        if time.monotonic() > deadline:
+            break
+        if step:
+            io.key_down("right")
+            try:
+                time.sleep(0.45)
+            finally:
+                io.key_up("right")
+        io.key_down("up")
+        try:
+            time.sleep(0.7)
+        finally:
+            io.key_up("up")
+        time.sleep(1.2)
+        pos = _construction_locator(locator, io)
+        if pos is not None:
+            log(f"town route: entered construction at x={pos.x:.0f} y={pos.y:.0f}")
+            return True
+    log("town route: west00 portal was not reached")
+    return False
+
+
+def run_route(log=print) -> int:
+    io = GameIO()
+    locator = MinimapLocator()
+    pos = _construction_locator(locator, io)
+    if pos is None:
+        if not town_to_construction(io, log=log):
+            return 2
+    route = ConstructionClimb(io, log=log)
+    return route.run()

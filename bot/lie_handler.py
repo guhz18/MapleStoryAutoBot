@@ -22,6 +22,7 @@ The usual runtime flow is:
 from __future__ import annotations
 
 import csv
+import json
 import os
 import sys
 import threading
@@ -32,6 +33,19 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+try:
+    from .lie_fallback import (
+        GreenShapeSolver,
+        SimpleCursorPilot,
+        detect_client_box as _fallback_detect_box,
+    )
+except ImportError:  # direct script execution / older import styles
+    from lie_fallback import (  # type: ignore
+        GreenShapeSolver,
+        SimpleCursorPilot,
+        detect_client_box as _fallback_detect_box,
+    )
 
 ROOT = Path(__file__).resolve().parent.parent
 def _lie_ref_root() -> Path:
@@ -80,6 +94,8 @@ _solver_error: str | None = None
 _solver_lock = threading.Lock()
 _preload_thread: threading.Thread | None = None
 _client_box_adapter_ready = False
+_upstream_solver_cls = None
+_upstream_import_error: str | None = None
 
 # This client's play-box tan field is bright in the moving phase but dark
 # during the countdown.  The upstream detector's V>=115 threshold misses that
@@ -213,14 +229,87 @@ def _install_client_box_adapter() -> None:
     _client_box_adapter_ready = True
 
 
+class HybridLieSolver:
+    """Use EasyMaple when possible and the dependency-free green tracker when
+    the upstream model misses the target.
+
+    The 2026-12-19 failure started in the tan/fading phase.  The upstream
+    model returned ``target=None`` for the whole 45 s even though the green
+    crosshair was clearly visible.  Keeping the fallback in the same loop
+    prevents a late start from turning into a guaranteed failure.
+    """
+
+    def __init__(self, primary=None):
+        self.primary = primary
+        self.fallback = GreenShapeSolver()
+        self.box = None
+        self.box_center = None
+        self.state = "WAIT"
+        self.last_source = "none"
+
+    def reset(self) -> None:
+        if self.primary is not None:
+            try:
+                self.primary.reset()
+            except Exception:
+                pass
+        self.fallback.reset()
+        self.box = None
+        self.box_center = None
+        self.state = "WAIT"
+        self.last_source = "none"
+
+    def process(self, frame_bgr: np.ndarray, cursor_xy=None, t=None):
+        primary_target = None
+        primary_state = None
+        primary_box = None
+        if self.primary is not None:
+            try:
+                primary_target = self.primary.process(
+                    frame_bgr, cursor_xy=cursor_xy, t=t)
+                primary_state = getattr(self.primary, "state", None)
+                primary_box = getattr(self.primary, "box", None)
+            except Exception:
+                primary_target = None
+                primary_state = None
+                primary_box = None
+        green_target = self.fallback.process(frame_bgr, cursor_xy=cursor_xy, t=t)
+        self.box = primary_box if primary_box is not None else self.fallback.box
+        if primary_box is not None and getattr(self.primary, "box_center", None):
+            self.box_center = self.primary.box_center
+        else:
+            self.box_center = self.fallback.box_center
+        if primary_target is not None:
+            self.last_source = "upstream"
+            self.state = primary_state or "TRACK"
+            return primary_target
+        if green_target is not None:
+            self.last_source = "green"
+            # Report TRACK so callers treat the acquisition as successful and
+            # begin the success-dialog/game-over logic.
+            self.state = "TRACK" if self.fallback.state == "TRACK" else "ACQUIRE"
+            return green_target
+        self.last_source = "none"
+        if primary_state is not None:
+            self.state = primary_state
+        else:
+            self.state = self.fallback.state
+        return None
+
+
 def get_lie_solver(log=print):
-    """Load (once) and return EasyMaple's MotionLieDetectorSolver."""
-    global _solver, _solver_error
+    """Load (once) and return a solver, with a no-dependency fallback.
+
+    EasyMaple is optional and may be absent.  Previously this raised and the
+    live bot could not auto-solve at all; now the green-shape fallback keeps
+    the flow alive and the optional motion model is layered on top when it is
+    installed.
+    """
+    global _solver, _solver_error, _upstream_solver_cls, _upstream_import_error
     with _solver_lock:
         if _solver is not None:
             return _solver
-        if _solver_error is not None:
-            raise RuntimeError(_solver_error)
+        primary = None
         try:
             if str(REF_ROOT) not in sys.path:
                 sys.path.insert(0, str(REF_ROOT))
@@ -229,16 +318,20 @@ def get_lie_solver(log=print):
             model_path = REF_ROOT / "assets" / "models" / "lie_detector_motion.pt"
             if not model_path.exists():
                 raise FileNotFoundError(str(model_path))
-            solver = MotionLieDetectorSolver()
+            primary = MotionLieDetectorSolver()
             try:
-                solver.warm_up()
+                primary.warm_up()
             except Exception:
                 pass
-            _solver = solver
-            return solver
+            _upstream_solver_cls = MotionLieDetectorSolver
+            log(f"lie detector motion model loaded from {REF_ROOT}")
         except Exception as exc:
-            _solver_error = f"{type(exc).__name__}: {exc}"
-            raise RuntimeError(_solver_error) from exc
+            _upstream_import_error = f"{type(exc).__name__}: {exc}"
+            primary = None
+            log("lie detector motion model unavailable; using green target "
+                f"fallback: {_upstream_import_error}")
+        _solver = HybridLieSolver(primary)
+        return _solver
 
 
 def preload_lie_solver(log=print) -> None:
@@ -306,6 +399,8 @@ def minigame_box_visible(frame_rgb) -> bool:
         bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
         if bgr.shape[1] != FRAME_W or bgr.shape[0] != FRAME_H:
             bgr = cv2.resize(bgr, (FRAME_W, FRAME_H), interpolation=cv2.INTER_AREA)
+        if _fallback_detect_box(bgr) is not None:
+            return True
         if str(REF_ROOT) not in sys.path:
             sys.path.insert(0, str(REF_ROOT))
         _install_client_box_adapter()
@@ -385,9 +480,8 @@ class LieDetectorRunner:
         solver.reset()
         try:
             from src.easymaple.detection.lie_detector_solver import CursorPilot
-        except Exception as exc:  # pragma: no cover - environment failure
-            self.log(f"[LD] cannot import CursorPilot: {type(exc).__name__}: {exc}")
-            return {"outcome": "error", "detail": str(exc)}
+        except Exception:  # optional dependency
+            CursorPilot = SimpleCursorPilot
 
         try:
             self.io.focus(settle=0.12)
@@ -423,6 +517,9 @@ class LieDetectorRunner:
         last_target = None
         last_save = 0.0
         last_focus_check = 0.0
+        last_success_check = 0.0
+        target_sources = {"upstream": 0, "green": 0, "none": 0}
+        target_frames = 0
         last_state = None
         outcome = None
         detail = ""
@@ -462,10 +559,29 @@ class LieDetectorRunner:
                     dark_hist.append(_dark_fraction(bgr))
                     cursor = tuple(pilot.pos) if pilot is not None else None
                     target = solver.process(bgr, cursor_xy=cursor, t=now)
+                    source = getattr(solver, "last_source", "none")
+                    target_sources[source] = target_sources.get(source, 0) + 1
+                    if target is not None:
+                        target_frames += 1
                     reached_track = reached_track or solver.state == "TRACK"
                     box = getattr(solver, "box", None)
                     if reached_track and not success_seen and box is not None:
                         success_seen = _success_banner(bgr, box)
+                    # The real pass dialog is a blue "success" panel.  Check
+                    # it even when the box has just vanished, since the outer
+                    # controller cannot resume while that modal is open.
+                    if (not success_seen and now - last_success_check >= 0.15
+                            and (reached_track or target is not None)):
+                        last_success_check = now
+                        try:
+                            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+                            if success_dialog_click_point(rgb) is not None:
+                                success_seen = True
+                                outcome = "completed"
+                                detail = "success dialog seen"
+                                break
+                        except Exception:
+                            pass
 
                     desired = target if target is not None else solver.box_center
                     if desired is not None:
@@ -497,6 +613,7 @@ class LieDetectorRunner:
                         "elapsed": round(now - (rows[0]["t"] if rows else now), 3),
                         "t": round(now, 4),
                         "state": solver.state,
+                        "source": source,
                         "box": str(box),
                         "target": str(None if target is None else (round(target[0], 1), round(target[1], 1))),
                         "desired": str(None if desired is None else (round(desired[0], 1), round(desired[1], 1))),
@@ -523,6 +640,16 @@ class LieDetectorRunner:
                                                float(np.median(dark_hist)) > JAIL_DARK_FRAC and
                                                not success_seen) else "completed"
                         detail = f"box gone; reached_track={reached_track}; success_banner={success_seen}"
+                        break
+                    # The failed round leaves a dark jail/aftermath screen.
+                    # The historical code only noticed this after the 45 s
+                    # deadline; stop early and record the concrete cause.
+                    if (len(dark_hist) >= 6 and
+                            float(np.median(dark_hist)) > JAIL_DARK_FRAC and
+                            getattr(solver, "box", None) is None and
+                            not success_seen and not reached_track):
+                        outcome = "failed"
+                        detail = "dark aftermath before target acquisition"
                         break
                 except Exception as exc:
                     errors += 1
@@ -576,19 +703,60 @@ class LieDetectorRunner:
         except Exception:
             pass
         dur = time.monotonic() - t0
+        failure_reason = ""
+        if outcome != "completed":
+            if outcome == "failed" and target_frames == 0:
+                failure_reason = (
+                    "no target acquired: the motion model and the green "
+                    "fallback both returned None (solver likely started "
+                    "after the white countdown/fading acquisition window)")
+            elif outcome == "failed":
+                failure_reason = (
+                    "target was acquired but tracking was lost; the round "
+                    "ended in the dark jail/aftermath screen")
+            elif outcome == "no_box":
+                failure_reason = "play-box was never detected"
+            elif outcome == "timeout":
+                failure_reason = (
+                    "the mini-game stayed unresolved until the 45 s deadline")
+            else:
+                failure_reason = detail or outcome
         result = {
             "outcome": outcome,
             "detail": detail,
+            "failure_reason": failure_reason,
             "reached_track": reached_track,
             "success_seen": success_seen,
             "frames": processed,
+            "target_frames": target_frames,
+            "target_sources": target_sources,
+            "upstream_model": bool(getattr(solver, "primary", None) is not None),
+            "upstream_import_error": _upstream_import_error,
             "capture_fps": round(capture.fps(), 1),
             "elapsed": round(dur, 2),
             "errors": errors,
             "evidence_dir": str(evidence_dir),
         }
+        # Persist a machine-readable diagnostic alongside the frames.  Keep a
+        # copy under bot/lie_reports so failures remain discoverable even after
+        # capture directories are pruned.
+        try:
+            report_path = evidence_dir / "report.json"
+            report_path.write_text(json.dumps(result, ensure_ascii=False, indent=2),
+                                   encoding="utf-8")
+            if outcome != "completed":
+                reports = ROOT / "bot" / "lie_reports"
+                reports.mkdir(parents=True, exist_ok=True)
+                (reports / f"{stamp}_{outcome}.json").write_text(
+                    json.dumps(result, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+        except Exception:
+            pass
         self.log(f"[LD] outcome={outcome} detail={detail} frames={processed} "
-                 f"fps={result['capture_fps']} track={reached_track} success={success_seen}")
+                 f"fps={result['capture_fps']} track={reached_track} "
+                 f"success={success_seen} sources={target_sources}")
+        if failure_reason:
+            self.log(f"[LD] failure_reason={failure_reason}")
         try:
             self.beep()
         except Exception:

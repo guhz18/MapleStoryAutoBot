@@ -48,6 +48,7 @@ from bot.lie_handler import (
     preload_lie_solver,
     success_dialog_click_point,
 )
+from bot.warning_dialog import warning_dialog_point
 
 LOG_DIR = ROOT / "bot" / "logs"
 CAPTURE_DIR = ROOT / "bot" / "captures"
@@ -2614,6 +2615,12 @@ def parse_args() -> argparse.Namespace:
                     help="stop after N seconds (0 = run until STOP/F9)")
     ap.add_argument("--recover-only", action="store_true",
                     help="recover to a huntable floor and exit; do not start combat")
+    ap.add_argument("--construction-route", action="store_true",
+                    help="experimental: run the minimap-feedback construction site "
+                         "climb toward the hidden map and exit")
+    ap.add_argument("--lie-jail-timeout", type=float, default=900.0,
+                    help="seconds to wait for the Truth Booth aftermath and "
+                         "account warning after a recoverable lie failure")
     ap.add_argument("--max-runtime", type=float, default=0.0)
     ap.add_argument("--dry", action="store_true", help="pretend all HP potions are gone")
     ap.add_argument("--hp-potion", type=int,
@@ -2717,6 +2724,8 @@ def _screen_state(bot) -> str:
             return "minigame"
         if success_dialog_click_point(img) is not None:
             return "success"
+        if warning_dialog_point(img) is not None:
+            return "warning"
         try:
             find_player_dot(arr)
         except Exception:
@@ -2794,6 +2803,119 @@ def _click_lie_success_dialog(bot) -> bool:
         return False
 
 
+def _click_warning_dialog(bot) -> bool:
+    """Click the account-warning 确认 button if it is on screen."""
+    try:
+        img = bot.io.capture(focus=True)
+        point = warning_dialog_point(img)
+        if point is None:
+            return False
+        x, y, score = point
+        bot.io.update_rect()
+        _ox, _oy, cw, ch = bot.io.client
+        if cw <= 0 or ch <= 0:
+            return False
+        px = int(round(x * cw / float(PLAY_W)))
+        py = int(round(y * ch / float(PLAY_H)))
+        bot.log(f"account warning dialog confirmed (match={score:.2f}); "
+                f"clicking at client ({px},{py})")
+        bot.io.click_client(px, py, settle=0.25)
+        time.sleep(0.25)
+        return True
+    except Exception as exc:
+        bot.log(f"account warning click failed: {type(exc).__name__}: {exc}")
+        return False
+
+
+def _wait_out_truth_booth(bot, timeout: float | None = None) -> str:
+    """Wait for the ~10 min jail to end, dismiss the warning, return to town.
+
+    Returns ``warning_dismissed``, ``normal`` (a human already dismissed it),
+    ``prep``/``minigame`` (a fresh check appeared), or ``timeout``.  This
+    function is intentionally non-fatal: the caller decides how to retry.
+    """
+    if timeout is None:
+        timeout = float(getattr(bot.args, "lie_jail_timeout", 900.0))
+    deadline = time.time() + max(30.0, timeout)
+    last_log = 0.0
+    saw_warning = False
+    while time.time() < deadline:
+        state = _screen_state(bot)
+        now = time.time()
+        if now - last_log >= 30.0:
+            last_log = now
+            bot.log(f"truth booth wait: state={state}, "
+                    f"remaining={max(0, int(deadline - now))}s")
+        if state == "warning":
+            saw_warning = True
+            if _click_warning_dialog(bot):
+                # Confirm actually cleared the modal before returning.
+                for _ in range(8):
+                    time.sleep(0.4)
+                    after = _screen_state(bot)
+                    if after != "warning":
+                        bot.log(f"account warning dismissed; screen now {after}")
+                        return "warning_dismissed"
+        elif state == "normal":
+            # Once the jail has been seen, a normal map means the warning was
+            # dismissed (by us or by a human).  Do not misread a normal map
+            # immediately after a failed check as success; require either a
+            # warning or a long-enough jail wait.
+            if saw_warning or now - (deadline - max(30.0, timeout)) > 20.0:
+                return "normal"
+        elif state in ("prep", "minigame"):
+            return state
+        time.sleep(2.0)
+    return "timeout"
+
+
+def _recover_hidden_map(bot) -> bool:
+    """Town -> construction -> hidden loop used after a Truth Booth failure."""
+    try:
+        from bot.construction_route import run_route
+
+        bot.log("recovery: starting automatic town -> construction -> hidden route")
+        code = run_route(log=bot.log)
+        bot.log(f"recovery: route returned {code}")
+        return code == 0
+    except Exception as exc:
+        bot.log(f"recovery route error: {type(exc).__name__}: {exc}")
+        return False
+
+
+def _recover_after_lie_failure(bot) -> str:
+    """Wait out the Truth Booth, dismiss the warning, and walk back.
+
+    Returns ``recovered`` after the construction route reports success, or
+    ``retry_solver`` if a fresh lie-detector check appeared while waiting.
+    Route failures are retried rather than turned into a terminal state, as
+    requested for this account: the flywheel should keep the character moving
+    instead of pausing after one recoverable event.
+    """
+    bot.log("recoverable lie failure: waiting for the Truth Booth/warning "
+            "and automatically returning to the hidden map")
+    while True:
+        state = _screen_state(bot)
+        bot.log(f"lie recovery: current screen state={state}")
+        if state in ("prep", "minigame"):
+            bot.log("lie recovery: a fresh lie-detector check appeared")
+            return "retry_solver"
+        if state in ("dark", "warning"):
+            outcome = _wait_out_truth_booth(bot)
+            bot.log(f"lie recovery: truth booth/warning result={outcome}")
+            if outcome in ("prep", "minigame"):
+                return "retry_solver"
+            continue
+        if state in ("normal", "unknown"):
+            if _recover_hidden_map(bot):
+                bot.log("lie detector failure handled; recovered to hidden map")
+                return "recovered"
+            bot.log("lie recovery: route failed; retrying after a short pause")
+            time.sleep(5.0)
+            continue
+        time.sleep(1.0)
+
+
 def _run_with_lie_solver(bot) -> int:
     while True:
         try:
@@ -2808,7 +2930,10 @@ def _run_with_lie_solver(bot) -> int:
                 bot.log("lie detector auto-solver disabled; stopping automation")
                 return 3
             bot.log("lie detector detected; attempting auto-solver instead of exiting")
-            for attempt in range(1, 3):
+            # A fresh check can appear while we are recovering/dismissing a
+            # previous one.  Keep the loop large enough that recovery, rather
+            # than this arbitrary attempt count, is what ends a run.
+            for attempt in range(1, 10_000):
                 runner = LieDetectorRunner(bot.io, log=bot.log, beep=_alert_beep)
                 try:
                     result = runner.solve(max_seconds=bot.args.lie_max_seconds)
@@ -2838,6 +2963,14 @@ def _run_with_lie_solver(bot) -> int:
                 if state == "normal" and (success_proven or outcome == "completed"):
                     bot.reset_after_lie_detector()
                     bot.log("normal map confirmed; resuming automation")
+                    break
+                if (not success_proven and state not in ("prep", "minigame")
+                        and (outcome == "failed" or state in ("dark", "warning"))):
+                    recovery = _recover_after_lie_failure(bot)
+                    if recovery == "retry_solver":
+                        continue
+                    bot.reset_after_lie_detector()
+                    bot.log("lie recovery finished; resuming automation")
                     break
                 if outcome != "completed" and not success_proven:
                     # no_box / timeout / error means we did not actually see
@@ -2897,6 +3030,9 @@ if __name__ == "__main__":
     bot = None
     try:
         args = parse_args()
+        if args.construction_route:
+            from bot.construction_route import run_route
+            sys.exit(run_route())
         if args.ui_actions:
             io = GameIO()
             io.focus(settle=0.1)
@@ -2925,6 +3061,9 @@ if __name__ == "__main__":
                     elif op == "click":
                         x, y = rest.split(":", 1)
                         io.click_client(int(x), int(y))
+                    elif op == "move":
+                        x, y = rest.split(":", 1)
+                        io.move_cursor(io.client[0] + int(x), io.client[1] + int(y))
                     elif op == "capture":
                         io.capture(focus=False).save(rest)
                     else:

@@ -48,6 +48,23 @@ def test_scan_live_log_marks_failed_lie_and_account_warning_critical(tmp_path):
     assert len(result["warning_lines"]) >= 2
 
 
+def test_scan_live_log_clears_critical_after_handled_lie_recovery(tmp_path):
+    module = _load_module()
+    log = tmp_path / "live.log"
+    log.write_text(
+        "lie detector attempt 1: outcome=failed detail=dark aftermath\n"
+        "recoverable lie failure: waiting for the Truth Booth/warning\n"
+        "lie recovery: truth booth/warning result=warning_dismissed\n"
+        "lie detector failure handled; recovered to hidden map\n",
+        encoding="utf-8",
+    )
+    result = module._scan_live_log(log)
+    assert result["lie_detector_failures"] == 1
+    assert result["lie_detector_recoveries"] == 1
+    assert result["critical_warning"] is False
+    assert len(result["warning_lines"]) >= 1
+
+
 def test_next_ppo_path_is_sequential(tmp_path):
     module = _load_module()
     model_dir = tmp_path / "models"

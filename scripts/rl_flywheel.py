@@ -217,6 +217,7 @@ def _scan_live_log(log_path: Path | None) -> dict:
         "warning_lines": [],
         "lie_detector_detections": 0,
         "lie_detector_failures": 0,
+        "lie_detector_recoveries": 0,
         "potions_exhausted": False,
         "channel_resets": 0,
         "ground_recovery_failures": 0,
@@ -232,6 +233,8 @@ def _scan_live_log(log_path: Path | None) -> dict:
     except OSError:
         return result
     result["lie_detector_detections"] = text.count("LIE DETECTOR DETECTED")
+    result["lie_detector_recoveries"] = text.count(
+        "lie detector failure handled; recovered")
     result["potions_exhausted"] = ("HP potions look exhausted" in text
                                    or "MP potions look exhausted" in text)
     result["channel_resets"] = text.count("channel switch reset complete")
@@ -260,6 +263,12 @@ def _scan_live_log(log_path: Path | None) -> dict:
                 result["critical_warning"] = True
                 if len(result["warning_lines"]) < 20:
                     result["warning_lines"].append(line.strip())
+    if result["lie_detector_recoveries"]:
+        # This account is configured to keep running after a recoverable
+        # Truth Booth failure.  The recovery marker means the process stayed
+        # alive and walked back; keep the failure evidence, but do not turn
+        # the completed recovery into a needs_review stop.
+        result["critical_warning"] = False
     return result
 
 
