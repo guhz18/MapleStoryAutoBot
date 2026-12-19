@@ -2127,6 +2127,44 @@ class LiveBot:
     # ------------------------------------------------------------------ main
     def run(self) -> int:
         self.io.focus(settle=0.2)
+        # Check the map title before observe(): on the parent construction map
+        # the hidden-map minimap dot can be absent, and observe() would raise
+        # before the post-observe map guard ever got a chance to run the route.
+        probe_title = None
+        try:
+            probe_title = _hidden_map_title_visible(
+                self.io.capture(focus=False))
+        except Exception:
+            pass
+        if probe_title is False:
+            from bot.construction_route import run_route
+
+            self.log("startup map guard (pre-observe): hidden-map title not "
+                     "visible; routing back before RL")
+            for attempt in range(3):
+                try:
+                    code = run_route(log=self.log)
+                    time.sleep(0.5)
+                    probe_title = _hidden_map_title_visible(
+                        self.io.capture(focus=False))
+                except LieDetectorDetected:
+                    raise
+                except Exception as exc:
+                    code = -1
+                    probe_title = None
+                    self.log(f"startup map guard (pre-observe) error: "
+                             f"{type(exc).__name__}: {exc}")
+                if probe_title:
+                    self.log(f"startup map guard: hidden map restored "
+                             f"(route={code}, attempt={attempt + 1})")
+                    break
+                self.log(f"startup map guard: route={code} did not restore "
+                         f"the hidden map (attempt {attempt + 1})")
+                time.sleep(5.0)
+            if not probe_title:
+                self.log("startup map guard: still not in the hidden map; "
+                         "refusing to start RL on the wrong map")
+                return 2
         img, obs = self.observe()
         self.last_obs = obs
         if not _hidden_map_title_visible(img):

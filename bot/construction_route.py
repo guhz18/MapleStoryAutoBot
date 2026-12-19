@@ -331,8 +331,10 @@ class ConstructionClimb:
         # x=-2059 is the accessible one from the left pocket; the more common
         # right-side approach uses x=-1297.  Picking the wrong rope leaves the
         # character pushing against the scaffold wall forever.
-        rope_x = min((-2717.0, -2059.0, -1297.0),
-                     key=lambda rx: abs(pos.x - rx))
+        # The x=-2059 rope was repeatedly miss-grabbed from the left pocket,
+        # while x=-2717 succeeded on the same ground.  Prefer the known-good
+        # left rope there and the x=-1297 rope from the right side.
+        rope_x = -2717.0 if pos.x < -1600.0 else -1297.0
         self.log(f"route: ground -> bottom rope x={rope_x:.0f} "
                  f"(start x={pos.x:.0f})")
         for _ in range(120):
