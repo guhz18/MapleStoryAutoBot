@@ -86,6 +86,13 @@ REWARD_FORMULA = (
     "- route_cost + pickup_bonus + occlusion_pickup_bonus"
 )
 
+# A transient HUD redraw / window-focus loss can briefly report a much lower
+# EXP reading (for example 33% -> 1.6%) and then recover on the next frame.
+# Without a sanity limit that recovery looks like a single huge progress event
+# and injects a false outlier reward.  Real level-ups are handled separately
+# from the EXP reset heuristic below.
+MAX_PLAUSIBLE_EXP_GAIN = 15.0
+
 # Reward units are:
 #   * hp_loss:  penalty per HP percentage point lost
 #   * exp_gain: reward per EXP percentage point gained
@@ -144,6 +151,11 @@ def _base_terms(prev: object, curr: object, weights: RewardWeights,
         exp_gain = max(0.0, curr_exp) + max(0.0, 100.0 - prev_exp)
     else:
         exp_gain = max(0.0, curr_exp - prev_exp)
+        if exp_gain > MAX_PLAUSIBLE_EXP_GAIN:
+            # Treat an implausible non-level-up jump as a HUD glitch, not
+            # progress.  The next normal observation continues from its own
+            # real EXP value; we do not count the artificial recovery.
+            exp_gain = 0.0
     reward = (
         -weights.hp_loss * hp_loss
         + weights.exp_gain * exp_gain

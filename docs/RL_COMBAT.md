@@ -369,6 +369,11 @@ RL 目录里的 `summary_*.json` 含击杀、干净击杀、掉血、无击杀�
   相邻决策帧 motion 模型仍保留。
 - 用户恢复角色后，13:11 启动了第一组高速 Motion balanced PPO：先用
   `balanced_pickup_002` 升级得到的零历史通道 motion seed 采集 live rollout，
-  结束后自动运行 40 epochs PPO。该组尚未完成，最终验收仍未完成。
+  结束后自动运行 40 epochs PPO。该组已完成，但结果只是带污染的首轮候选：
+  2,033 transitions、8 个 tracker 进度事件、实际 HUD EXP 约 +6.6 个百分点；
+  约 13:34 HP/MP 药水耗尽后休息到 30 分钟结束。13:20 附近一次窗口焦点损失
+  导致 EXP 瞬时误读 1.61% 并在下一帧恢复，产生 31.72 点的假进度和 `reward=78.96`
+  的离群 transition，抬高了本组 PPO value loss (5.65)。已加入非升级单步 EXP
+  跳变 >15 点的 HUD 噪声防护；下一组需补药并重新采集。最终验收仍未完成。
 - `scripts/rl_ppo_cycle.py` 把采集 + PPO 串成一条命令；用法见
   `RL_TRAINING_DASHBOARD.md` 第 5 节。

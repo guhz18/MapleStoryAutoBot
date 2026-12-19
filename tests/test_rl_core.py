@@ -258,6 +258,18 @@ def test_reward_tracker_pays_clean_kill_bonus_only_without_damage():
     assert damaged_tracker.stats["clean_kills"] == 0
 
 
+def test_reward_tracker_ignores_implausible_exp_recovery():
+    tracker = RewardTracker(MODE_BALANCED)
+    before = SimpleNamespace(hp=100, mp=100, exp=33.33)
+    low = SimpleNamespace(hp=100, mp=100, exp=1.61)
+    recovered = SimpleNamespace(hp=100, mp=100, exp=33.33)
+    tracker.step(before, low, 0.5)
+    tracker.step(low, recovered, 0.5)
+    assert tracker.last_breakdown["exp_gain"] == 0.0
+    assert tracker.stats["kills"] == 0
+    assert tracker.stats["exp_gain_total"] == 0.0
+
+
 def test_reward_tracker_incentivizes_clean_attacks_in_range():
     tracker = RewardTracker(MODE_DODGE)
     before = SimpleNamespace(hp=100, mp=100, exp=10.0)

@@ -217,3 +217,33 @@ python bot/run_bot.py ... --rl-policy <policy.pt> \
 
 当前实机若显示 “MP potions look exhausted”，bot 会按安全层回退到普通攻击
 （Ctrl）；如需继续使用 X/C 技能，重新补充蓝药后再启动一组。
+
+## 6. 2026-12-19 第一组 Motion balanced PPO 结果
+
+使用 `balanced_motion_seed_20261219_v2.pt`、0.10 秒高速历史、30 分钟
+live rollout，采集结束后自动跑了 40 epochs PPO。产物：
+
+- rollout：`bot/rl_data/datasets/rollouts/balanced/20261219_1312_motion_ppo`
+- 模型：`bot/rl_models/models/balanced/balanced_motion_ppo_001.pt`
+- PPO report：`policy_loss=-0.00872`、`value_loss=5.653`、`entropy=0.847`，
+  2,033 transitions。
+
+这组的统计与问题：
+
+- 2,033 transitions / 64 episodes / 42 pickups / 8 个 tracker 进度事件 /
+  30 HP 损失；机器人实际 HUD EXP 从约 31.33% 到 37.90%，约 6.6 个百分点的
+  真实提升。tracker 报告 `exp_gain_total=35.74`，这是错误的——一次
+  game foreground lost + minimap-dot 瞬时失败期间 EXP 被读成 1.61%，下一帧
+  恢复为 33.33%，产生了 31.72 点的假进度和一条 `reward=78.96` 的离群
+  transition。
+- 攻击共 1,234 个 engage steps，其中 342 个空击步，空击惩罚累计 119.7；
+  说明新的空击信号确实在起作用，但这组 policy 还远未做到“每刀命中”。
+- HP/MP 药水在约 13:34 耗尽；之后 bot 按安全层去底层休息，最后约 6 分钟
+  没有 RL transitions。日志没有新的测谎/警告事件；但 13:20 附近出现多次
+  游戏窗口焦点丢失和 minimap dot 瞬时丢失。
+
+因此这组 PPO checkpoint 只作为**带污染的首轮候选**，不作为最终验收；PPO
+value loss 偏高与上述离群奖励一致。已经加入 `MAX_PLAUSIBLE_EXP_GAIN=15`
+防护：非升级情况下单步 EXP 跳变超过 15 点按 HUD 噪声忽略，避免再次把恢复
+读数当进度。下一组需要在补充 HP/MP 药水、把角色放回可战斗层后重新采集；
+建议同时确认窗口焦点稳定、小地图保持展开。
