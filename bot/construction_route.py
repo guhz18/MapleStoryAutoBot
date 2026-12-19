@@ -334,7 +334,9 @@ class ConstructionClimb:
         # The x=-2059 rope was repeatedly miss-grabbed from the left pocket,
         # while x=-2717 succeeded on the same ground.  Prefer the known-good
         # left rope there and the x=-1297 rope from the right side.
-        rope_x = -2717.0 if pos.x < -1600.0 else -1297.0
+        # Player-dot coordinates are offset from the map's rope world x; the
+        # known successful grab from this pocket happened at dot x≈-2730.
+        rope_x = -2730.0 if pos.x < -1600.0 else -1297.0
         self.log(f"route: ground -> bottom rope x={rope_x:.0f} "
                  f"(start x={pos.x:.0f})")
         for _ in range(120):
@@ -345,7 +347,7 @@ class ConstructionClimb:
                 continue
             if pos.y < 1430:
                 return True
-            if pos.x > rope_x + 25.0:
+            if pos.x > rope_x + 10.0:
                 # Fight while advancing left; the ground has slimes that
                 # otherwise knock the character back off the rope.
                 self.tap("left")
@@ -354,7 +356,7 @@ class ConstructionClimb:
                 self.tap("left")
                 self.hold("ctrl", 0.8)
                 continue
-            if pos.x < rope_x - 25.0:
+            if pos.x < rope_x - 10.0:
                 self.tap("right")
                 self.hold("c", 1.2)
                 self.hold("right", 0.35)
@@ -369,6 +371,12 @@ class ConstructionClimb:
                 self.tap(facing)
                 self.hold("c", 1.4)
                 self.hold("ctrl", 0.7)
+            # Clearing slimes can knock the character out of the trigger.
+            # Re-check the x before committing the jump; the old code jumped
+            # from wherever the knockback left it.
+            after = self.locate(attempts=2)
+            if after is None or not (rope_x - 16 <= after.x <= rope_x + 16):
+                continue
             self.io.key_down("up")
             try:
                 self.tap("alt", 0.08)
