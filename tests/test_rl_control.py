@@ -128,7 +128,8 @@ def test_stop_flywheels_kills_children_and_marks_state(tmp_path, monkeypatch):
     }), encoding="utf-8")
     stop_file = tmp_path / "STOP"
     monkeypatch.setattr(rl_control, "STOP_FILE", stop_file)
-    monkeypatch.setattr(rl_control, "_pid_alive", lambda pid: True)
+    alive = {999}
+    monkeypatch.setattr(rl_control, "_pid_alive", lambda pid: pid in alive)
     process_calls = {"count": 0}
 
     def training_processes(include_live=False):
@@ -145,7 +146,11 @@ def test_stop_flywheels_kills_children_and_marks_state(tmp_path, monkeypatch):
 
     monkeypatch.setattr(rl_control, "_training_processes", training_processes)
     monkeypatch.setattr(rl_control, "_admin_live_jobs", admin_jobs)
-    monkeypatch.setattr(rl_control, "_kill_tree", lambda pid: True)
+    def kill_tree(pid):
+        alive.discard(pid)
+        return True
+
+    monkeypatch.setattr(rl_control, "_kill_tree", kill_tree)
     monkeypatch.setattr(rl_control, "_admin_call",
                         lambda cmd, **payload: {"ok": True})
     result = rl_control.stop_flywheels(runtime_dir=runtime,
@@ -153,6 +158,7 @@ def test_stop_flywheels_kills_children_and_marks_state(tmp_path, monkeypatch):
     assert result["ok"] is True
     assert result["killed_pids"] == [999]
     assert result["killed_jobs"] == [77]
+    assert result["remaining_state_pids"] == []
     updated = json.loads(state.read_text(encoding="utf-8"))
     assert updated["status"] == "stopped_manually"
     assert updated["consecutive_failures"] == 0

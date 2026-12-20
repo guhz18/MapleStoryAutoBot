@@ -404,6 +404,22 @@ def stop_flywheels(
         STOP_FILE.write_text("stop requested from dashboard",
                              encoding="ascii", errors="ignore")
         processes, process_error = _training_processes(include_live=True)
+        state_targets: list[int] = []
+        for mode in MODES:
+            payload = _json_read(state_path(mode, runtime))
+            if not payload:
+                continue
+            try:
+                pid = int(payload.get("pid"))
+            except (TypeError, ValueError):
+                continue
+            if pid > 0 and _pid_alive(pid):
+                state_targets.append(pid)
+        known_pids = {int(item["pid"]) for item in processes}
+        for pid in state_targets:
+            if pid not in known_pids:
+                processes.append({"pid": pid, "command_line": "state pid"})
+                known_pids.add(pid)
         jobs, admin_error = _admin_live_jobs()
         killed_pids: list[int] = []
         for item in processes:
@@ -421,11 +437,15 @@ def stop_flywheels(
 
         remaining_processes: list[dict] = []
         remaining_jobs: list[dict] = []
+        remaining_state_pids: list[int] = []
         for _ in range(20):
             time.sleep(0.25)
             remaining_processes, _ = _training_processes(include_live=True)
             remaining_jobs, _ = _admin_live_jobs()
-            if not remaining_processes and not remaining_jobs:
+            remaining_state_pids = [pid for pid in state_targets
+                                    if _pid_alive(pid)]
+            if (not remaining_processes and not remaining_jobs
+                    and not remaining_state_pids):
                 break
 
         # The state files are normally written by the flywheel itself.  A
@@ -446,7 +466,7 @@ def stop_flywheels(
                 _json_write(path, payload)
                 stopped_modes.append(mode)
 
-        if remaining_processes or remaining_jobs:
+        if remaining_processes or remaining_jobs or remaining_state_pids:
             # Leave STOP in place if something survived; do not pretend the
             # stop was clean.
             result_ok = False
@@ -467,6 +487,7 @@ def stop_flywheels(
             "killed_pids": killed_pids,
             "killed_jobs": killed_jobs,
             "remaining_pids": [item["pid"] for item in remaining_processes],
+            "remaining_state_pids": remaining_state_pids,
             "remaining_jobs": [job.get("id") for job in remaining_jobs],
             "warnings": warnings,
         }
