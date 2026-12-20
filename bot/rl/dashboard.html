@@ -6,68 +6,255 @@
 <title>MSAB · RL Training Console</title>
 <style>
 :root {
-  --bg: #0b1020;
-  --panel: #121933;
-  --panel-2: #0e152b;
-  --line: #243154;
-  --text: #e8edff;
-  --muted: #8d9ab8;
-  --accent: #63e6ff;
-  --accent-2: #ffb86b;
-  --good: #6ee7a8;
+  --bg: #070b16;
+  --panel: #10182b;
+  --panel-2: #0b1324;
+  --panel-3: #0e1930;
+  --line: #22324f;
+  --line-2: #2c4267;
+  --text: #e8efff;
+  --muted: #8c9cbb;
+  --dim: #617190;
+  --accent: #68e4ff;
+  --accent-2: #ffbd7e;
+  --accent-3: #a78bfa;
+  --good: #67e8a5;
   --warn: #ffd166;
   --bad: #ff7b8a;
   --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-  --sans: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  --sans: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text); }
+html, body { margin: 0; min-height: 100%; }
 body {
+  color: var(--text);
   font-family: var(--sans);
   font-size: 14px;
   line-height: 1.5;
   background:
-    radial-gradient(1100px 500px at 85% -10%, #17265a 0%, transparent 60%),
-    radial-gradient(900px 450px at -10% 20%, #122c40 0%, transparent 55%),
-    var(--bg);
-  min-height: 100vh;
+    radial-gradient(1200px 620px at 88% -12%, rgba(56, 104, 190, .28), transparent 62%),
+    radial-gradient(1000px 540px at -8% 24%, rgba(29, 130, 144, .18), transparent 60%),
+    linear-gradient(180deg, #080d1b 0%, #070b16 55%, #090e1b 100%);
+  background-attachment: fixed;
 }
+button, select, input { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .48; }
+::selection { background: rgba(104, 228, 255, .25); }
+
 header {
-  display: flex; justify-content: space-between; align-items: flex-start;
-  gap: 24px; padding: 28px 34px 16px;
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 26px 34px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24px;
 }
-.eyebrow { color: var(--accent); font-family: var(--mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
-h1 { margin: 5px 0 0; font-size: 28px; letter-spacing: .02em; }
+.brand .eyebrow { color: var(--accent); font-family: var(--mono); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; }
+h1 { margin: 7px 0 4px; font-size: 29px; letter-spacing: .02em; font-weight: 680; }
+.tagline { color: var(--muted); font-size: 12px; }
 .header-right { text-align: right; color: var(--muted); font-family: var(--mono); font-size: 12px; }
-.live-chip { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: #0e1830; padding: 5px 10px; border-radius: 999px; margin-top: 6px; color: var(--muted); }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); display: inline-block; }
-.dot.on { background: var(--good); box-shadow: 0 0 12px #6ee7a8aa; }
-.dot.warn { background: var(--warn); }
-.dot.bad { background: var(--bad); }
-main { padding: 0 34px 34px; max-width: 1500px; margin: 0 auto; }
-.banner { background: linear-gradient(135deg, #14254e, #101830 65%); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; margin-bottom: 18px; display: flex; gap: 22px; align-items: center; justify-content: space-between; }
+.header-right #clock { color: #b9c8e6; letter-spacing: .04em; }
+.live-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  border: 1px solid var(--line); background: rgba(10, 19, 37, .8);
+  padding: 5px 11px; border-radius: 999px; margin-top: 7px;
+  color: var(--muted);
+}
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); display: inline-block; flex: none; }
+.dot.on { background: var(--good); box-shadow: 0 0 12px rgba(103, 232, 165, .65); }
+.dot.warn { background: var(--warn); box-shadow: 0 0 10px rgba(255, 209, 102, .35); }
+.dot.bad { background: var(--bad); box-shadow: 0 0 10px rgba(255, 123, 138, .35); }
+.header-right button { margin-top: 9px; }
+
+main { max-width: 1500px; margin: 0 auto; padding: 0 34px 34px; }
+footer {
+  max-width: 1500px; margin: 0 auto; padding: 0 34px 28px;
+  color: var(--dim); font-family: var(--mono); font-size: 10px;
+}
+
+/* Training control panel */
+.control-panel {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 18px;
+  padding: 22px 24px 18px;
+  border: 1px solid #2a456d;
+  border-radius: 20px;
+  background:
+    linear-gradient(140deg, rgba(20, 35, 65, .98), rgba(9, 16, 32, .98) 62%),
+    var(--panel);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .035);
+}
+.control-panel::before {
+  content: "";
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(700px 240px at 0% 0%, rgba(104, 228, 255, .12), transparent 70%),
+    radial-gradient(600px 220px at 100% 100%, rgba(167, 139, 250, .10), transparent 70%);
+  pointer-events: none;
+}
+.control-panel > * { position: relative; }
+.control-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; margin-bottom: 16px; }
+.control-head h2 { margin: 4px 0 4px; font-size: 21px; letter-spacing: .02em; }
+.control-head p { margin: 0; color: var(--muted); font-size: 12px; max-width: 780px; }
+.eyebrow { color: var(--accent); font-family: var(--mono); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; }
+.control-signal {
+  display: inline-flex; align-items: center; gap: 8px;
+  border: 1px solid var(--line-2); border-radius: 999px;
+  padding: 6px 12px; color: var(--muted); font-family: var(--mono);
+  font-size: 11px; white-space: nowrap; background: rgba(6, 12, 24, .35);
+}
+.control-signal.live { color: var(--good); border-color: #285b4a; }
+.control-signal.live .dot { background: var(--good); box-shadow: 0 0 12px rgba(103, 232, 165, .65); }
+.control-signal.warn { color: var(--warn); border-color: #5b4d2d; }
+.control-signal.warn .dot { background: var(--warn); }
+
+.mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.mode-card {
+  position: relative;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+  width: 100%;
+  min-height: 126px;
+  padding: 13px 14px 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  color: var(--text);
+  text-align: left;
+  background: linear-gradient(180deg, rgba(15, 27, 51, .92), rgba(9, 17, 34, .94));
+  transition: border-color .16s ease, transform .16s ease, box-shadow .16s ease, background .16s ease;
+}
+.mode-card:hover { border-color: #45608e; transform: translateY(-1px); }
+.mode-card.selected {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, rgba(20, 48, 74, .96), rgba(10, 24, 44, .96));
+  box-shadow: 0 0 0 1px rgba(104, 228, 255, .18), 0 10px 30px rgba(0, 0, 0, .24);
+}
+.mode-card.running { border-color: #4a8a70; }
+.mode-card.running.selected { border-color: var(--good); }
+.mode-top { display: flex; align-items: center; gap: 8px; width: 100%; }
+.mode-name { font-weight: 650; font-size: 15px; }
+.mode-code { color: var(--dim); font-family: var(--mono); font-size: 10px; margin-left: auto; }
+.mode-led { margin-left: 2px; }
+.mode-led.on { background: var(--good); box-shadow: 0 0 12px rgba(103, 232, 165, .65); }
+.mode-led.warn { background: var(--warn); }
+.mode-led.bad { background: var(--bad); }
+.mode-status { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.mode-status.live { color: var(--good); }
+.mode-status.warn { color: var(--warn); }
+.mode-status.error { color: var(--bad); }
+.mode-status.muted { color: var(--dim); }
+.mode-meta { color: var(--muted); font-family: var(--mono); font-size: 10px; }
+.mode-policy { color: #bfd3f4; font-family: var(--mono); font-size: 10px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mode-error { color: var(--bad); font-size: 10px; line-height: 1.3; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 13px; }
+
+.control-form {
+  display: grid;
+  grid-template-columns: 1.1fr 1.15fr 1.6fr 1fr auto;
+  gap: 14px;
+  align-items: end;
+  border-top: 1px solid rgba(45, 68, 104, .65);
+  padding-top: 15px;
+}
+.field { min-width: 0; }
+.field label { display: block; color: var(--muted); font-family: var(--mono); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 6px; }
+.field label small { color: var(--dim); font-family: var(--sans); letter-spacing: 0; text-transform: none; font-size: 10px; margin-left: 4px; }
+.selected-mode { padding: 7px 0; font-size: 15px; color: var(--text); }
+.selected-mode small { color: var(--dim); font-family: var(--mono); font-size: 10px; margin-left: 7px; }
+.segmented { display: inline-flex; border: 1px solid var(--line-2); border-radius: 9px; overflow: hidden; background: rgba(6, 12, 24, .45); }
+.segmented button {
+  border: 0; border-radius: 0; background: transparent; color: var(--muted);
+  padding: 7px 10px; font-size: 11px; white-space: nowrap;
+}
+.segmented button + button { border-left: 1px solid var(--line-2); }
+.segmented button.active { background: rgba(104, 228, 255, .13); color: var(--accent); }
+.segmented button:disabled { color: var(--dim); opacity: .55; }
+select, input[type="number"] {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: #0a1224;
+  color: var(--text);
+  padding: 8px 10px;
+  outline: none;
+}
+select:focus, input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(104, 228, 255, .12); }
+select:disabled, input:disabled { opacity: .55; }
+.field-note { color: var(--dim); font-size: 10px; margin-top: 5px; }
+.control-actions { display: flex; flex-direction: column; gap: 8px; min-width: 154px; }
+.btn {
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  color: var(--text);
+  padding: 9px 14px;
+  font-weight: 600;
+  font-size: 12px;
+  transition: transform .12s ease, filter .12s ease, border-color .12s ease;
+}
+.btn:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+.btn.primary {
+  border-color: rgba(104, 228, 255, .55);
+  background: linear-gradient(110deg, rgba(38, 139, 184, .88), rgba(83, 88, 213, .88));
+  color: #f4fcff;
+  box-shadow: 0 8px 24px rgba(38, 139, 184, .22);
+}
+.btn.danger {
+  border-color: rgba(255, 123, 138, .42);
+  background: rgba(54, 20, 33, .65);
+  color: #ffb4be;
+}
+.btn.ghost { background: rgba(10, 19, 37, .7); color: var(--muted); }
+.btn.ghost:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.control-message {
+  min-height: 0;
+  margin-top: 12px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  display: none;
+}
+.control-message.show { display: block; }
+.control-message.info { color: #b9d8ff; background: rgba(35, 76, 125, .25); border: 1px solid rgba(61, 119, 181, .35); }
+.control-message.success { color: var(--good); background: rgba(24, 67, 49, .30); border: 1px solid rgba(45, 122, 87, .4); }
+.control-message.error { color: #ffb3bc; background: rgba(82, 25, 38, .30); border: 1px solid rgba(145, 52, 68, .45); }
+.control-hint { color: var(--dim); font-size: 11px; margin-top: 10px; }
+.control-hint code { color: #abc3e9; font-family: var(--mono); }
+
+/* Cards */
+.banner {
+  display: flex; gap: 22px; align-items: center; justify-content: space-between;
+  margin-bottom: 18px; padding: 18px 22px;
+  border: 1px solid var(--line); border-radius: 16px;
+  background: linear-gradient(135deg, #14254e, #101830 65%);
+}
 .banner.idle { background: #0f1730; }
-.banner .label { color: var(--muted); font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
-.banner .stage { font-size: 25px; font-weight: 650; margin-top: 5px; }
-.banner .meta { color: var(--muted); font-family: var(--mono); font-size: 12px; margin-top: 4px; }
-.progress { min-width: 280px; width: 35%; }
+.banner .label { color: var(--muted); font-family: var(--mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
+.banner .stage { font-size: 23px; font-weight: 660; margin-top: 4px; }
+.banner .meta { color: var(--muted); font-family: var(--mono); font-size: 11px; margin-top: 4px; }
+.progress { min-width: 260px; width: 34%; }
 .progress .bar { height: 8px; border-radius: 5px; overflow: hidden; background: #091022; border: 1px solid #243154; }
 .progress .bar > i { display: block; height: 100%; background: linear-gradient(90deg, #4fc5f5, #8a7dff); width: 0%; }
-.progress .caption { display: flex; justify-content: space-between; color: var(--muted); font-family: var(--mono); font-size: 11px; margin-bottom: 6px; }
-.grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 18px; align-items: start; }
-@media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } .banner { align-items: flex-start; flex-direction: column; } .progress { width: 100%; } }
-.card { background: linear-gradient(180deg, #121933f2, #0e152bf2); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 18px; box-shadow: 0 8px 30px #0000001c; }
-.card h2 { margin: 0 0 12px; font-size: 16px; letter-spacing: .02em; display: flex; align-items: center; gap: 8px; }
+.progress .caption { display: flex; justify-content: space-between; color: var(--muted); font-family: var(--mono); font-size: 10px; margin-bottom: 6px; }
+.grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 18px; align-items: start; }
+.card {
+  margin-bottom: 18px; padding: 18px 20px;
+  border: 1px solid var(--line); border-radius: 15px;
+  background: linear-gradient(180deg, rgba(16, 25, 45, .96), rgba(11, 19, 36, .96));
+  box-shadow: 0 8px 30px rgba(0, 0, 0, .16);
+}
+.card h2 { margin: 0 0 13px; font-size: 16px; letter-spacing: .02em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .card h2 .tag { font-size: 10px; font-family: var(--mono); font-weight: 500; color: var(--accent); border: 1px solid #24466a; border-radius: 999px; padding: 2px 8px; }
 .card h2 .tag.warn { color: var(--warn); border-color: #5c4e2c; }
-.sub { color: var(--muted); font-size: 12px; margin: -5px 0 14px; }
+.sub { color: var(--muted); font-size: 11px; margin: -5px 0 14px; }
 .kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; }
-.kv .row { border-bottom: 1px dashed #22304f; padding-bottom: 8px; }
-.kv .k { color: var(--muted); font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-.kv .v { font-family: var(--mono); font-size: 14px; margin-top: 2px; overflow-wrap: anywhere; }
-.kv .v.big { font-size: 21px; color: var(--accent); }
-.kv .v.small { font-size: 12px; color: var(--text); }
-.note { color: var(--muted); font-size: 11px; margin-top: 10px; }
+.kv .row { border-bottom: 1px dashed #22304f; padding-bottom: 8px; min-width: 0; }
+.kv .k { color: var(--muted); font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+.kv .v { font-family: var(--mono); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+.kv .v.big { font-size: 20px; color: var(--accent); }
+.kv .v.small { font-size: 11px; color: var(--text); }
+.note { color: var(--dim); font-size: 11px; margin-top: 10px; }
 .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
 .frames { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
 figure.frame { margin: 0; border: 1px solid #29385d; background: #080e1d; border-radius: 9px; padding: 6px; max-width: 100%; }
@@ -86,44 +273,193 @@ th.current, td.current { background: #102641; color: var(--accent); }
 th.current small { display: block; font-family: var(--sans); color: var(--muted); font-weight: 400; font-size: 9px; }
 .formula { background: #091022; border: 1px solid #20314f; border-radius: 8px; padding: 10px 12px; color: #b9d8ff; font-family: var(--mono); font-size: 11px; overflow-x: auto; margin-bottom: 12px; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-@media (max-width: 800px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .metric { background: #0b1328; border: 1px solid #20304e; border-radius: 9px; padding: 10px 11px; min-width: 0; }
 .metric .k { color: var(--muted); font-family: var(--mono); font-size: 10px; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.metric .v { font-family: var(--mono); font-size: 19px; margin-top: 3px; }
+.metric .v { font-family: var(--mono); font-size: 18px; margin-top: 3px; }
 .metric svg { width: 100%; height: 40px; display: block; margin-top: 4px; overflow: visible; }
-.status-chip { display: inline-block; border: 1px solid #2f446d; border-radius: 999px; padding: 2px 9px; font-family: var(--mono); font-size: 10px; color: var(--good); vertical-align: middle; margin-left: 6px; }
+.status-chip { display: inline-block; border: 1px solid #2f446d; border-radius: 999px; padding: 2px 9px; font-family: var(--mono); font-size: 10px; color: var(--muted); vertical-align: middle; }
+.status-chip.live { color: var(--good); border-color: #285b4a; }
 .status-chip.done { color: var(--muted); }
 .status-chip.error { color: var(--bad); border-color: #63323c; }
-.status-chip.idle { color: var(--muted); }
 .status-chip.warn { color: var(--warn); border-color: #5b4d2d; }
+.status-chip.idle { color: var(--muted); }
 .paths { color: var(--muted); font-family: var(--mono); font-size: 10px; overflow-wrap: anywhere; }
 .commands { background: #080e1c; border: 1px solid #1e2d49; border-radius: 8px; padding: 11px 13px; color: #a8bada; font-family: var(--mono); font-size: 11px; line-height: 1.75; white-space: pre-wrap; }
 .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-@media (max-width: 1000px) { .split { grid-template-columns: 1fr; } }
-footer { color: var(--muted); font-family: var(--mono); font-size: 10px; padding: 0 34px 28px; max-width: 1500px; margin: 0 auto; }
 .topline { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
-button { background: #101b35; color: var(--text); border: 1px solid #30456e; border-radius: 8px; padding: 6px 10px; font-family: var(--mono); font-size: 11px; cursor: pointer; }
-button:hover { border-color: var(--accent); }
+
+@media (max-width: 1150px) {
+  .grid { grid-template-columns: 1fr; }
+  .control-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .control-actions { grid-column: span 2; flex-direction: row; }
+  .control-actions .btn { flex: 1; }
+}
+@media (max-width: 820px) {
+  header { padding: 22px 18px 12px; flex-direction: column; }
+  .header-right { text-align: left; }
+  main { padding: 0 18px 26px; }
+  .mode-grid { grid-template-columns: 1fr; }
+  .banner { align-items: flex-start; flex-direction: column; }
+  .progress { width: 100%; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .split { grid-template-columns: 1fr; }
+  .control-form { grid-template-columns: 1fr; }
+  .control-actions { grid-column: auto; flex-direction: column; }
+  footer { padding: 0 18px 24px; }
+}
 </style>
 </head>
 <body>
 <header>
-  <div>
-    <div class="eyebrow">MapleStoryAutoBot / trainer-only debug</div>
-    <h1>RL Training Console</h1>
+  <div class="brand">
+    <div class="eyebrow">MapleStoryAutoBot / RL Training</div>
+    <h1>训练飞轮控制台</h1>
+    <div class="tagline">本地视觉强化学习 · 组合按键 · 闪避大师</div>
   </div>
   <div class="header-right">
     <div id="clock">--:--:--</div>
-    <div class="live-chip"><span id="liveDot" class="dot"></span><span id="liveText">CONNECTING</span></div>
-    <div style="margin-top:7px"><button id="pauseBtn" type="button">暂停刷新</button></div>
+    <div class="live-chip"><span id="liveDot" class="dot"></span><span id="liveText">连接中</span></div>
+    <button id="pauseBtn" type="button" class="btn ghost">暂停刷新</button>
   </div>
 </header>
-<main id="app"><div class="card">正在连接本地训练状态…</div></main>
+
+<main>
+  <section class="control-panel" id="controlPanel">
+    <div class="control-head">
+      <div>
+        <div class="eyebrow">Training control</div>
+        <h2>训练飞轮</h2>
+        <p>训练、续跑或停止 RL 飞轮。面板只在本机运行，一次只能运行一个模式。</p>
+      </div>
+      <div class="control-signal" id="controlSignal"><span class="dot" id="controlDot"></span><span id="controlBadge">读取中</span></div>
+    </div>
+
+    <div class="mode-grid" id="modeGrid">
+      <button class="mode-card" type="button" data-mode="balanced">
+        <div class="mode-top"><span class="mode-name">综合</span><span class="mode-code">balanced</span><span class="mode-led dot"></span></div>
+        <div class="mode-status muted" data-field="status">未启动</div>
+        <div class="mode-meta" data-field="meta">cycle — · 完成 —</div>
+        <div class="mode-policy" data-field="policy">—</div>
+        <div class="mode-error" data-field="error"></div>
+      </button>
+      <button class="mode-card" type="button" data-mode="dodge">
+        <div class="mode-top"><span class="mode-name">闪避</span><span class="mode-code">dodge</span><span class="mode-led dot"></span></div>
+        <div class="mode-status muted" data-field="status">未启动</div>
+        <div class="mode-meta" data-field="meta">cycle — · 完成 —</div>
+        <div class="mode-policy" data-field="policy">—</div>
+        <div class="mode-error" data-field="error"></div>
+      </button>
+      <button class="mode-card" type="button" data-mode="berserk">
+        <div class="mode-top"><span class="mode-name">狂暴</span><span class="mode-code">berserk</span><span class="mode-led dot"></span></div>
+        <div class="mode-status muted" data-field="status">未启动</div>
+        <div class="mode-meta" data-field="meta">cycle — · 完成 —</div>
+        <div class="mode-policy" data-field="policy">—</div>
+        <div class="mode-error" data-field="error"></div>
+      </button>
+    </div>
+
+    <div class="control-form">
+      <div class="field">
+        <label>训练模式</label>
+        <div class="selected-mode" id="selectedMode">闪避<small>dodge</small></div>
+      </div>
+      <div class="field">
+        <label>启动方式</label>
+        <div class="segmented" id="freshGroup">
+          <button id="resumeBtn" type="button">续跑现有进度</button>
+          <button id="freshBtn" type="button">重新开始</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>策略检查点 <small>仅“重新开始”需要</small></label>
+        <select id="policySelect"></select>
+      </div>
+      <div class="field">
+        <label>成功 cycle 上限</label>
+        <input id="cyclesInput" type="number" min="0" max="100000" step="1" value="0">
+        <div class="field-note">0 = 不限，直到你点“停止训练”。</div>
+      </div>
+      <div class="control-actions">
+        <button id="startBtn" type="button" class="btn primary" disabled>启动训练</button>
+        <button id="stopBtn" type="button" class="btn danger" disabled>停止训练</button>
+      </div>
+    </div>
+
+    <div id="controlMessage" class="control-message"></div>
+    <div class="control-hint">
+      启动后飞轮会连续执行 live rollout → PPO → 下一轮；质量失败会自动回滚继续。
+      当前训练模式下，<code>F9</code> 或 <code>bot/STOP</code> 仍是紧急停止信号。
+    </div>
+  </section>
+
+  <div id="app"><div class="card">正在连接本地训练状态…</div></div>
+</main>
+
 <footer>
-  <div class="topline"><span>本地只读调试面板</span><span>·</span><span>数据源：bot/rl_models/runtime</span><span>·</span><span>训练/ROLLOUT 均不会因本面板而改变</span></div>
+  <div class="topline">
+    <span>数据源：bot/rl_models/runtime</span><span>·</span>
+    <span>训练控制 API 仅接受本页面自己的 POST 请求</span><span>·</span>
+    <span>需要只读模式时用 <code>--no-control</code> 启动 dashboard</span>
+  </div>
 </footer>
+
 <script>
-const S = { data: null, error: null, paused: false, timer: null };
+const MODE_ORDER = ["balanced", "dodge", "berserk"];
+const MODE_LABELS = { balanced: "综合", dodge: "闪避", berserk: "狂暴" };
+const TERM_LABELS = {
+  hp_loss: "HP 损失",
+  low_hp_penalty: "低血量惩罚",
+  exp_gain: "EXP 进度",
+  time: "时间成本",
+  level_up: "升级奖励",
+  death: "死亡惩罚",
+  no_kill_grace: "无进度宽限",
+  no_kill_rate: "无进度线性惩罚",
+  no_kill_accel: "无进度加速惩罚",
+  engage_bonus: "交战奖励",
+  clean_engage_bonus: "无伤交战奖励",
+  clean_kill_bonus: "无伤进度奖励",
+  whiff_penalty: "空挥惩罚",
+  move_cost: "移动成本",
+  pickup_bonus: "拾取奖励",
+  occlusion_pickup_bonus: "遮挡拾取奖励",
+};
+const TERM_NOTES = {
+  hp_loss: "每损失 1% HP 的惩罚权重",
+  low_hp_penalty: "HP 低于阈值时按缺血比例持续扣分",
+  exp_gain: "每获得 1% EXP 的奖励权重",
+  time: "每秒经过时间的惩罚",
+  level_up: "升级时的一次性奖励",
+  death: "HP 归零时的惩罚",
+  no_kill_grace: "无 EXP 进度多少秒后开始惩罚",
+  no_kill_rate: "宽限期后的线性惩罚率",
+  no_kill_accel: "宽限期后的二次加速系数",
+  engage_bonus: "射程内有目标且攻击时的每步奖励",
+  clean_engage_bonus: "上述交战且本步未掉血时的额外奖励",
+  clean_kill_bonus: "从上次进度以来未掉血且再次取得进度时的奖励",
+  whiff_penalty: "攻击动作但射程内没有目标时的惩罚",
+  move_cost: "按小地图位移距离计算的移动成本",
+  pickup_bonus: "每次成功拾取的奖励",
+  occlusion_pickup_bonus: "玩家被遮挡时发出拾取动作的奖励",
+};
+
+const S = {
+  data: null,
+  error: null,
+  paused: false,
+  timer: null,
+  busy: false,
+  initialized: false,
+  userMode: false,
+  mode: "dodge",
+  fresh: false,
+  policy: "",
+  cycles: 0,
+  policySig: "",
+  message: "",
+  messageTone: "info",
+};
+
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -134,6 +470,10 @@ const num = (value, digits = 3) => {
   if (Math.abs(n) >= 1000) return n.toFixed(0);
   return n.toFixed(digits).replace(/\.?0+$/, "");
 };
+const baseName = (path) => {
+  if (!path) return "—";
+  return String(path).split(/[\\/]/).pop() || "—";
+};
 const ageText = (seconds) => {
   if (seconds === null || seconds === undefined) return "—";
   if (seconds < 2) return "刚刚";
@@ -141,31 +481,184 @@ const ageText = (seconds) => {
   if (seconds < 3600) return Math.round(seconds / 60) + "m 前";
   return Math.round(seconds / 3600) + "h 前";
 };
-const modeLabel = (name, data) => {
-  const found = (data?.rewards?.modes || []).find((m) => m.name === name);
-  return found ? found.label : (name || "—");
-};
-const tierLabel = (tier, data) => data?.defaults?.tier_labels?.[tier] || tier || "—";
-const statusClass = (s) => {
+const modeLabel = (name) => MODE_LABELS[name] || name || "—";
+const tierLabel = (tier) => tier === "motion" ? "运动历史（高阶）" : tier === "single" ? "单帧（低阶）" : (tier || "—");
+const sourceLabel = (source) => source === "training" ? "训练" : source === "rollout" ? "实时 rollout" : "—";
+const currentStatus = (data) => data && data.current ? data[data.current] : null;
+const currentMode = (data) => currentStatus(data)?.mode || S.mode;
+const basename = baseName;
+
+function stateLabel(status) {
+  return ({
+    not_started: "未启动",
+    starting: "启动中",
+    running_cycle: "运行中",
+    retry_wait: "重试等待",
+    idle: "空闲",
+    stopped_manually: "已手动停止",
+    needs_review: "需复查",
+    cycle_limit_reached: "已达周期上限",
+    interrupted: "被中断",
+    unknown: "状态未知",
+  })[status] || String(status || "未知");
+}
+function stateTone(status, active) {
+  if (active) return "live";
+  if (status === "starting" || status === "running_cycle" || status === "retry_wait") return "warn";
+  if (status === "needs_review" || status === "interrupted") return "error";
+  if (status === "not_started" || status === "idle" || status === "stopped_manually") return "muted";
+  return "";
+}
+function statusClass(s) {
   if (!s) return "idle";
   if (s.status === "running" && s._stale) return "warn";
-  if (s.status === "running") return "";
+  if (s.status === "running") return "live";
   if (s.status === "done") return "done";
   if (s.status === "error") return "error";
   return "idle";
-};
-const statusText = (s) => {
-  if (!s) return "IDLE";
+}
+function statusText(s) {
+  if (!s) return "空闲";
   if (s.status === "running") return s._stale ? "STALE" : "RUNNING";
   if (s.status === "done") return "DONE";
   if (s.status === "error") return "ERROR";
   return String(s.status || "IDLE").toUpperCase();
-};
-const sourceLabel = (source) => source === "training" ? "TRAINING" : source === "rollout" ? "LIVE ROLLOUT" : "—";
-const currentStatus = (data) => data?.current ? data[data.current] : null;
-const currentMode = (data) => currentStatus(data)?.mode || "";
+}
+function fwMap(data) {
+  const out = {};
+  for (const item of (data && data.flywheels) || []) out[item.mode] = item;
+  return out;
+}
+function defaultPolicy(data, mode) {
+  const policies = (data && data.policies) || [];
+  return (policies.find((p) => p.mode === mode) || policies[0] || {}).path || "";
+}
+function setMessage(text, tone = "info") {
+  S.message = text || "";
+  S.messageTone = tone;
+  const el = $("controlMessage");
+  el.textContent = S.message;
+  el.className = "control-message" + (S.message ? " show " + tone : "");
+}
+function buildPolicyOptions(data) {
+  const select = $("policySelect");
+  const policies = (data && data.policies) || [];
+  const sig = policies.map((p) => p.path).join("|");
+  if (sig !== S.policySig) {
+    const grouped = {};
+    for (const p of policies) {
+      const key = MODE_LABELS[p.mode] ? p.mode : "other";
+      (grouped[key] = grouped[key] || []).push(p);
+    }
+    let html = "";
+    for (const mode of [...MODE_ORDER, "other"]) {
+      const rows = grouped[mode];
+      if (!rows || !rows.length) continue;
+      const label = mode === "other" ? "其他" : modeLabel(mode) + " · " + mode;
+      html += '<optgroup label="' + esc(label) + '">';
+      for (const p of rows) {
+        html += '<option value="' + esc(p.path) + '">' + esc(p.name) +
+          ' · ' + esc(String(p.mtime || "").replace("T", " ").slice(0, 16)) + '</option>';
+      }
+      html += "</optgroup>";
+    }
+    select.innerHTML = html;
+    S.policySig = sig;
+  }
+  const paths = policies.map((p) => p.path);
+  if (!paths.includes(S.policy)) S.policy = defaultPolicy(data, S.mode);
+  select.value = S.policy;
+  select.disabled = !(data && data.control && data.control.enabled !== false) || !S.fresh || S.busy;
+}
 
-function spark(values, color = "#63e6ff") {
+function updateControl(data) {
+  if (!data) {
+    $("controlBadge").textContent = "读取中";
+    $("controlSignal").className = "control-signal";
+    $("startBtn").disabled = true;
+    $("stopBtn").disabled = true;
+    return;
+  }
+  const fw = fwMap(data);
+  const control = data.control || {};
+  const enabled = control.enabled !== false;
+  const modes = MODE_ORDER;
+  const activeModes = modes.filter((mode) => fw[mode] && fw[mode].active);
+
+  if (!S.initialized) {
+    S.mode = control.active_mode || "dodge";
+    if (!MODE_LABELS[S.mode]) S.mode = "dodge";
+    S.fresh = !(fw[S.mode] && fw[S.mode].can_resume);
+    S.policy = defaultPolicy(data, S.mode);
+    S.initialized = true;
+  }
+  if (!S.userMode && control.active_mode && MODE_LABELS[control.active_mode]) {
+    S.mode = control.active_mode;
+    S.fresh = false;
+    S.policy = defaultPolicy(data, S.mode);
+  }
+  if (!S.fresh && !(fw[S.mode] && fw[S.mode].can_resume)) S.fresh = true;
+
+  for (const card of document.querySelectorAll(".mode-card")) {
+    const mode = card.dataset.mode;
+    const st = fw[mode] || { status: "not_started", can_resume: false };
+    const active = !!st.active;
+    card.classList.toggle("selected", mode === S.mode);
+    card.classList.toggle("running", active);
+    const status = card.querySelector('[data-field="status"]');
+    const tone = stateTone(st.status, active);
+    status.textContent = stateLabel(st.status);
+    status.className = "mode-status " + (tone || "");
+    const meta = card.querySelector('[data-field="meta"]');
+    meta.textContent = "cycle " + (st.current_cycle ?? "—") + " · 完成 " + (st.cycles_completed ?? "—");
+    const policy = card.querySelector('[data-field="policy"]');
+    policy.textContent = st.current_policy ? basename(st.current_policy) : "—";
+    policy.title = st.current_policy || "";
+    const error = card.querySelector('[data-field="error"]');
+    error.textContent = st.last_error ? String(st.last_error) : "";
+    error.title = st.last_error || "";
+    const led = card.querySelector(".mode-led");
+    led.className = "mode-led dot " + (active ? "on" : tone === "warn" ? "warn" : tone === "error" ? "bad" : "");
+    card.title = st.log_file || "";
+  }
+
+  const selected = fw[S.mode] || { status: "not_started", can_resume: false };
+  $("selectedMode").innerHTML = esc(modeLabel(S.mode)) + "<small>" + esc(S.mode) + "</small>";
+  const canResume = !!(selected && selected.can_resume);
+  if (!S.fresh && !canResume) S.fresh = true;
+  $("resumeBtn").classList.toggle("active", !S.fresh);
+  $("freshBtn").classList.toggle("active", S.fresh);
+  $("resumeBtn").disabled = !enabled || S.busy || !canResume;
+  $("freshBtn").disabled = !enabled || S.busy;
+
+  buildPolicyOptions(data);
+  if (document.activeElement !== $("cyclesInput")) $("cyclesInput").value = String(S.cycles);
+  $("cyclesInput").disabled = !enabled || S.busy;
+
+  const active = activeModes.length > 0;
+  $("startBtn").disabled = !enabled || S.busy || active || (S.fresh && !S.policy);
+  $("stopBtn").disabled = !enabled || S.busy;
+  $("startBtn").textContent = S.busy ? "处理中…" : active ? "已有飞轮运行中" :
+    (S.fresh ? "重新开始训练" : "继续训练");
+  $("stopBtn").textContent = S.busy ? "停止中…" : "停止训练";
+
+  const controlSignal = $("controlSignal");
+  if (!enabled) {
+    controlSignal.className = "control-signal warn";
+    $("controlBadge").textContent = "只读模式";
+  } else if (active) {
+    controlSignal.className = "control-signal live";
+    $("controlBadge").textContent = "运行中 · " + modeLabel(activeModes[0]);
+  } else {
+    controlSignal.className = "control-signal";
+    $("controlBadge").textContent = S.busy ? "处理中…" : "空闲";
+  }
+  if (!enabled && !S.message) {
+    setMessage("训练控制已禁用；请用 --no-control 之外的参数启动 dashboard。", "info");
+  }
+}
+
+function spark(values, color = "#68e4ff") {
   const series = (values || []).map(Number).filter((v) => Number.isFinite(v));
   if (!series.length) return '<div class="empty" style="padding:8px;margin-top:6px">暂无历史</div>';
   const width = 240, height = 42, pad = 3;
@@ -180,7 +673,6 @@ function spark(values, color = "#63e6ff") {
     '<polyline fill="none" stroke="' + color + '" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" points="' +
     points.join(" ") + '"/></svg>';
 }
-
 function metricCards(status, definitions) {
   if (!status) return '<div class="empty">暂无数据</div>';
   const history = Array.isArray(status.history) ? status.history : [];
@@ -190,47 +682,42 @@ function metricCards(status, definitions) {
     const latest = metrics[d.key] !== undefined ? metrics[d.key] : (values.length ? values[values.length - 1] : null);
     return '<div class="metric"><div class="k">' + esc(d.label) + '</div>' +
       '<div class="v">' + esc(num(latest, d.digits ?? 3)) + '</div>' +
-      spark(values, d.color || "#63e6ff") + '</div>';
+      spark(values, d.color || "#68e4ff") + '</div>';
   }).join("") + "</div>";
 }
-
 function trainingDefinitions(status) {
   if (status?.stage === "BC") {
     return [
-      { key: "val_acc", label: "val accuracy", color: "#6ee7a8" },
-      { key: "train_acc", label: "train accuracy", color: "#63e6ff" },
-      { key: "train_loss", label: "train loss", color: "#ffb86b" },
+      { key: "val_acc", label: "val accuracy", color: "#67e8a5" },
+      { key: "train_acc", label: "train accuracy", color: "#68e4ff" },
+      { key: "train_loss", label: "train loss", color: "#ffbd7e" },
       { key: "val_loss", label: "val loss", color: "#ffd166" },
     ];
   }
   return [
-    { key: "policy_loss", label: "policy loss", color: "#63e6ff" },
-    { key: "value_loss", label: "value loss", color: "#ffb86b" },
-    { key: "entropy", label: "entropy", color: "#6ee7a8" },
+    { key: "policy_loss", label: "policy loss", color: "#68e4ff" },
+    { key: "value_loss", label: "value loss", color: "#ffbd7e" },
+    { key: "entropy", label: "entropy", color: "#67e8a5" },
   ];
 }
-
 function stageBanner(data) {
   const cur = currentStatus(data);
   if (!cur) {
-    return '<section class="banner idle"><div><div class="label">CURRENT STAGE</div>' +
-      '<div class="stage">IDLE</div>' +
-      '<div class="meta">等待训练或 live rollout 写入状态文件</div></div></section>';
+    return '<section class="banner idle"><div><div class="label">当前阶段</div>' +
+      '<div class="stage">IDLE</div><div class="meta">等待训练或实时 rollout 写入状态文件</div></div></section>';
   }
   const isTraining = cur.kind === "training";
-  const stage = isTraining ? (cur.stage_label || cur.stage) : "Live rollout / data collection";
-  const label = sourceLabel(cur._source);
+  const stage = isTraining ? (cur.stage || "training") : "实时 rollout";
   const epochText = isTraining && cur.total_epochs ? ("epoch " + (cur.epoch ?? 0) + " / " + cur.total_epochs) : "";
   const pct = isTraining && cur.total_epochs ? Math.max(0, Math.min(100, 100 * (Number(cur.epoch || 0) / Number(cur.total_epochs || 1)))) : 0;
-  const progress = isTraining && cur.total_epochs ? (
-    '<div class="progress"><div class="caption"><span>训练进度</span><span>' + esc(epochText) + '</span></div><div class="bar"><i style="width:' + pct.toFixed(1) + '%"></i></div></div>'
-  ) : '<div class="progress"><div class="caption"><span>rollout 状态</span><span>' + esc((cur.transitions ?? 0) + " transitions") + '</span></div><div class="bar"><i style="width:' + (cur.status === "running" ? "100" : "100") + '%;opacity:.55"></i></div></div>';
-  return '<section class="banner"><div><div class="label">CURRENT STAGE · ' + esc(label) + '</div>' +
+  const progress = isTraining && cur.total_epochs ?
+    '<div class="progress"><div class="caption"><span>训练进度</span><span>' + esc(epochText) + '</span></div><div class="bar"><i style="width:' + pct.toFixed(1) + '%"></i></div></div>' :
+    '<div class="progress"><div class="caption"><span>rollout 数据</span><span>' + esc((cur.transitions ?? 0) + " transitions") + '</span></div><div class="bar"><i style="width:100%;opacity:.55"></i></div></div>';
+  return '<section class="banner"><div><div class="label">当前阶段 · ' + esc(sourceLabel(cur._source)) + '</div>' +
     '<div class="stage">' + esc(stage) + '<span class="status-chip ' + statusClass(cur) + '">' + esc(statusText(cur)) + '</span></div>' +
-    '<div class="meta">mode=' + esc(modeLabel(cur.mode, data)) + ' · updated ' + esc(ageText(cur._age_seconds)) +
+    '<div class="meta">mode=' + esc(modeLabel(cur.mode)) + ' · updated ' + esc(ageText(cur._age_seconds)) +
     (cur.run_id ? ' · run ' + esc(cur.run_id) : '') + '</div></div>' + progress + '</section>';
 }
-
 function inputSection(data) {
   const cur = currentStatus(data);
   const defaults = data.defaults || {};
@@ -243,10 +730,9 @@ function inputSection(data) {
     input_height: input.input_height ?? defaults.input_height,
     input_channels: input.input_channels ?? (3 * (input.history_frames ?? 1)),
     history_frames: input.history_frames ?? defaults.history_frames ?? 1,
-    history_tier: input.history_tier || "single",
+    history_tier: input.history_tier || defaults.history_tier || "single",
     action_interval: input.action_interval ?? defaults.action_interval,
-    history_interval_target_seconds: input.history_interval_target_seconds ??
-      defaults.history_interval_target_seconds,
+    history_interval_target_seconds: input.history_interval_target_seconds ?? defaults.history_interval_target_seconds,
     history_sampling: input.history_sampling || defaults.history_sampling || "—",
     history_interval_seconds: input.history_interval_seconds,
     history_interval_note: input.history_interval_note || "",
@@ -256,72 +742,59 @@ function inputSection(data) {
   const frameSize = result.input_width + "×" + result.input_height + "×3";
   const live = data.rollout?.input?.history_interval_seconds;
   const calibration = data.observed_cadence;
-  const measured = result.history_interval_seconds !== undefined
-    ? result.history_interval_seconds
-    : (live !== undefined ? live : (calibration?.seconds));
-  const intervalSource = result.history_interval_seconds !== undefined
-    ? "当前状态"
-    : (live !== undefined
-        ? "最近 live rollout"
-        : (calibration?.seconds !== undefined ? "最近 rollout 实测（旧记录）" : "—"));
-  const usingCalibration = result.history_interval_seconds === undefined
-    && live === undefined && calibration?.seconds !== undefined;
+  const measured = result.history_interval_seconds !== undefined ? result.history_interval_seconds :
+    (live !== undefined ? live : calibration?.seconds);
   const frames = (cur?.frames || []).filter((f) => f.available !== false);
   const gallery = frames.length ? ('<div class="frames">' + frames.map((f) => {
     const img = '<img loading="lazy" src="' + esc(f.url) + '?v=' + encodeURIComponent(f.mtime || "") + '" alt="' + esc(f.label) + '">';
     const age = f.age_seconds !== undefined && f.age_seconds !== null ? " · " + num(f.age_seconds, 2) + "s" : "";
     return '<figure class="frame">' + img + '<figcaption><span>' + esc(f.label) + '</span><span>' + esc(age) + '</span></figcaption></figure>';
-  }).join("") + '</div>') : '<div class="empty" style="margin-top:12px">还没有输入帧样本；开始训练/rollout 后会出现在这里。</div>';
-  return '<section class="card"><h2>Input / 运动历史 <span class="tag">' + esc(tierLabel(result.history_tier, data)) + '</span></h2>' +
-    '<div class="sub">模型输入是 player-centered 局部裁剪，不是全屏。历史帧只取过去帧，动作节奏由控制器固定。</div>' +
+  }).join("") + '</div>') : '<div class="empty" style="margin-top:12px">还没有输入帧样本；开始训练或 rollout 后会显示在这里。</div>';
+  return '<section class="card"><h2>输入 / 运动历史 <span class="tag">' + esc(tierLabel(result.history_tier)) + '</span></h2>' +
+    '<div class="sub">模型输入是以玩家为中心的局部画面，不是整屏；历史帧只取过去帧，动作节奏由控制器固定。</div>' +
     '<div class="kv">' +
     '<div class="row"><div class="k">native crop</div><div class="v big">' + esc(result.crop_width + "×" + result.crop_height) + '</div><div class="note">以角色为中心；裁剪中心 y = 角色 y + ' + esc(result.player_y_offset) + ' px</div></div>' +
     '<div class="row"><div class="k">per-frame tensor</div><div class="v big">' + esc(frameSize) + '</div><div class="note">缩放到 ' + esc(result.input_width + "×" + result.input_height) + '，输入 3 通道</div></div>' +
-    '<div class="row"><div class="k">stacked input</div><div class="v big">' + esc(stacked) + '</div><div class="note">' + esc(frameCount) + ' frame · 3×' + esc(frameCount) + ' channels</div></div>' +
-    '<div class="row"><div class="k">history tier</div><div class="v">' + esc(result.history_tier) + ' / ' + esc(frameCount) + ' frame(s)</div><div class="note">单帧低阶保留；≥2 帧为 motion 高阶</div></div>' +
-    '<div class="row"><div class="k">action / decision interval</div><div class="v">' + esc(num(result.action_interval, 2)) + ' s</div><div class="note">配置的动作保持下界；不是自动测得的观测间隔</div></div>' +
-    '<div class="row"><div class="k">history frame interval</div><div class="v ' + (measured !== undefined && measured !== null ? "good" : "warn") + '">' + esc(measured !== undefined && measured !== null ? num(measured, 3) + " s" : "—") + '</div><div class="note">target ' +
+    '<div class="row"><div class="k">stacked input</div><div class="v big">' + esc(stacked) + '</div><div class="note">' + esc(frameCount) + ' 帧 · 3×' + esc(frameCount) + ' 通道</div></div>' +
+    '<div class="row"><div class="k">history tier</div><div class="v">' + esc(result.history_tier) + ' / ' + esc(frameCount) + ' 帧</div><div class="note">单帧为低阶；2 帧以上为 motion 高阶</div></div>' +
+    '<div class="row"><div class="k">action interval</div><div class="v">' + esc(num(result.action_interval, 2)) + ' s</div><div class="note">配置的动作保持下限；实际观测间隔还包含截图和上下文读取</div></div>' +
+    '<div class="row"><div class="k">history frame interval</div><div class="v ' + (measured !== undefined && measured !== null ? "good" : "warn") + '">' +
+    esc(measured !== undefined && measured !== null ? num(measured, 3) + " s" : "—") + '</div><div class="note">target ' +
     esc(result.history_interval_target_seconds !== undefined && result.history_interval_target_seconds !== null ? num(result.history_interval_target_seconds, 3) + " s" : "—") +
-    ' · sampling ' + esc(result.history_sampling) + ' · ' + esc(intervalSource) + '；' + esc(result.history_interval_note || "由训练/rollout 状态提供") +
-    (usingCalibration && calibration?.source ? '<br>' + esc(calibration.source) : '') + '</div></div>' +
+    ' · sampling ' + esc(result.history_sampling) + ' · ' + esc(result.history_interval_note || "由训练/rollout 状态提供") +
+    (calibration?.source && measured === calibration?.seconds ? '<br>' + esc(calibration.source) : '') + '</div></div>' +
     '</div>' +
-    '<div class="note">Motion 档位支持两种采样：target &gt; 0 时在决策前按固定间隔抓取 T 帧（当前实机默认 0.10s）；target = 0 时使用相邻历史决策帧。面板同时显示目标与实测值，不把配置值当实测值。</div>' +
-    '<div class="note">图像之外还有 16 维 aux：hp/100、mp/100、上一动作 one-hot；模型输出仍是当前动作，不输出历史偏移或出手时机。</div>' +
+    '<div class="note">除图像外，模型还会看到当前 HP/MP（0–1）和上一动作的 one-hot 辅助输入；奖励与动作仍由当前模式决定。</div>' +
     gallery + '</section>';
 }
-
 function rewardsSection(data) {
   const rewards = data.rewards;
   if (!rewards) return "";
   const activeMode = currentMode(data);
   const header = '<tr><th>term</th><th>说明</th>' + rewards.modes.map((m) =>
-    '<th class="' + (m.name === activeMode ? "current" : "") + '">' + esc(m.label) + '<small>' + esc(m.name) + '</small></th>').join("") + '</tr>';
+    '<th class="' + (m.name === activeMode ? "current" : "") + '">' + esc(modeLabel(m.name)) +
+    '<small>' + esc(m.name) + '</small></th>').join("") + '</tr>';
   const rows = rewards.terms.map((term) => {
-    return '<tr><td class="term">' + esc(term.key) + '</td><td class="term"><small>' + esc(term.label) + ' · ' + esc(term.note) + '</small></td>' +
-      rewards.modes.map((m) => '<td class="num ' + (m.name === activeMode ? "current" : "") + '">' + esc(num(m.weights[term.key], 6)) + '</td>').join("") + '</tr>';
+    return '<tr><td class="term">' + esc(term.key) + '</td><td class="term"><small>' +
+      esc(TERM_LABELS[term.key] || term.label || term.key) + ' · ' + esc(TERM_NOTES[term.key] || term.note || "") +
+      '</small></td>' + rewards.modes.map((m) =>
+        '<td class="num ' + (m.name === activeMode ? "current" : "") + '">' +
+        esc(num(m.weights[term.key], 6)) + '</td>').join("") + '</tr>';
   }).join("");
-  return '<section class="card"><h2>Reward / 当前奖励函数 <span class="tag">debug table</span></h2>' +
-    '<div class="sub">下表是 reward 的系数（不是神经网络逐层权重）。高亮列是当前运行的 mode。</div>' +
+  return '<section class="card"><h2>奖励 / 当前模式 <span class="tag">debug table</span></h2>' +
+    '<div class="sub">下表是奖励系数，不是神经网络逐层权重。高亮列是当前运行模式。</div>' +
     '<div class="formula">' + esc(rewards.formula) + '</div>' +
     '<div class="table-wrap"><table>' + header + rows + '</table></div></section>';
 }
-
-function flywheelCard(data) {
-  const fw = data.flywheel;
-  if (!fw) return "";
-  const state = String(fw.status || "idle");
-  const chip = state.includes("running") ? "" :
-    (state === "needs_review" || state.startsWith("waiting") || state === "retry_wait") ? "warn" :
-    state === "cycle_limit_reached" ? "done" : "";
-  const m = fw.last_metrics || {};
-  const ev = fw.last_events || {};
-  const hist = Array.isArray(fw.history) ? fw.history.slice(-5).reverse() : [];
-  const rows = hist.map((row) => {
-    const mm = row.metrics || {};
-    return '<tr><td class="num">' + esc(row.cycle ?? "—") + '</td><td class="num">' + esc(mm.progress_events ?? "—") +
-      '</td><td class="num">' + esc(num(mm.exp_gain, 2)) + '</td><td class="num">' + esc(num(mm.hp_lost, 1)) +
-      '</td><td class="num">' + esc(num((mm.whiff_rate || 0) * 100, 1)) + '%</td><td class="small">' + esc(row.output || "—") + '</td></tr>';
-  }).join("");
+function flywheelDetail(data) {
+  const summary = fwMap(data)[S.mode];
+  if (!summary || summary.status === "not_started") {
+    return '<section class="card"><h2>飞轮详情 <span class="tag">' + esc(modeLabel(S.mode)) + '</span></h2>' +
+      '<div class="empty">该模式还没有训练状态。选择“重新开始”并启动训练后，cycle 历史会出现在这里。</div></section>';
+  }
+  const m = summary.last_metrics || {};
+  const ev = summary.last_events || {};
+  const hist = Array.isArray(summary.history_tail) ? summary.history_tail.slice().reverse() : [];
   const metrics = [
     ["transitions", m.transitions], ["progress", m.progress_events],
     ["EXP +", m.exp_gain], ["HP lost", m.hp_lost],
@@ -329,61 +802,65 @@ function flywheelCard(data) {
     ["pickups", m.pickups],
   ].map(([k, v]) => '<div class="metric"><div class="k">' + esc(k) + '</div><div class="v">' +
     esc(v === undefined || v === null ? "—" : (typeof v === "number" ? num(v, 2) : v)) + '</div></div>').join("");
-  return '<section class="card"><h2>Flywheel / 自动飞轮 <span class="tag">' + esc(fw.mode || "—") +
-    '</span><span class="status-chip ' + chip + '">' + esc(state.toUpperCase()) + '</span></h2>' +
-    '<div class="sub">连续 live rollout → PPO → 下一轮；失败会先恢复角色位置再重试。cycle ' +
-    esc(fw.cycles_completed ?? 0) + ' completed · 当前 cycle ' + esc(fw.current_cycle ?? "—") +
-    ' · 连续失败 ' + esc(fw.consecutive_failures ?? 0) + '</div>' +
+  const rows = hist.map((row) => {
+    const mm = row.metrics || {};
+    return '<tr><td class="num">' + esc(row.cycle ?? "—") + '</td><td class="num">' + esc(mm.progress_events ?? "—") +
+      '</td><td class="num">' + esc(num(mm.exp_gain, 2)) + '</td><td class="num">' + esc(num(mm.hp_lost, 1)) +
+      '</td><td class="num">' + esc(num((mm.whiff_rate || 0) * 100, 1)) + '%</td><td class="small">' + esc(baseName(row.output || "—")) + '</td></tr>';
+  }).join("");
+  return '<section class="card"><h2>飞轮详情 <span class="tag">' + esc(modeLabel(S.mode)) + '</span>' +
+    '<span class="status-chip ' + esc(stateTone(summary.status, summary.active)) + '">' + esc(stateLabel(summary.status)) + '</span></h2>' +
+    '<div class="sub">连续 live rollout → PPO → 下一轮；cycle ' + esc(summary.cycles_completed ?? 0) + ' completed · 当前 cycle ' +
+    esc(summary.current_cycle ?? "—") + ' · 连续失败 ' + esc(summary.consecutive_failures ?? 0) + '</div>' +
     '<div class="metrics">' + metrics + '</div>' +
     '<div class="kv" style="margin-top:12px">' +
-    '<div class="row"><div class="k">policy</div><div class="v small">' + esc(fw.current_policy || "—") + '</div></div>' +
-    '<div class="row"><div class="k">pending output</div><div class="v small">' + esc(fw.pending_output || "—") + '</div></div>' +
+    '<div class="row"><div class="k">policy</div><div class="v small">' + esc(summary.current_policy || "—") + '</div></div>' +
+    '<div class="row"><div class="k">pending output</div><div class="v small">' + esc(summary.pending_output || "—") + '</div></div>' +
     '<div class="row"><div class="k">recovery / safety</div><div class="v small">channel resets ' +
     esc(ev.channel_resets ?? 0) + ' · 测谎 ' + esc(ev.lie_detector_detections ?? 0) +
     ' · potions dry ' + esc(String(ev.potions_exhausted ?? false)) + '</div></div>' +
-    (fw.last_error ? '<div class="row"><div class="k">last error</div><div class="v small">' + esc(fw.last_error) + '</div></div>' : '') +
+    '<div class="row"><div class="k">log</div><div class="v small">' + esc(summary.log_file || "—") + '</div></div>' +
+    (summary.last_error ? '<div class="row"><div class="k">last error</div><div class="v small bad">' + esc(summary.last_error) + '</div></div>' : '') +
     '</div>' +
     (rows ? '<div class="table-wrap" style="margin-top:14px"><table><tr><th>cycle</th><th>progress</th><th>EXP +</th><th>HP lost</th><th>whiff</th><th>output</th></tr>' + rows + '</table></div>' : '') +
     '</section>';
 }
-
 function trainingCard(data) {
   const status = data.training;
   if (!status) {
-    return '<section class="card"><h2>Training / 训练 <span class="tag">offline</span></h2>' +
+    return '<section class="card"><h2>训练 <span class="tag">offline</span></h2>' +
       '<div class="empty">等待 BC / PPO 训练状态。训练脚本默认写入<br><span class="paths">bot/rl_models/runtime/training_status.json</span></div></section>';
   }
   const defs = trainingDefinitions(status);
   const history = Array.isArray(status.history) ? status.history : [];
-  const metricRows = metricCards(status, defs);
   const dataset = Array.isArray(status.dataset) ? status.dataset.join(", ") : (status.dataset || "");
-  return '<section class="card"><h2>Training / 训练 <span class="tag">' + esc(status.stage || "—") + '</span><span class="status-chip ' + statusClass(status) + '">' + esc(statusText(status)) + '</span></h2>' +
-    '<div class="sub">' + esc(status.stage_label || "") + ' · 记录 ' + esc(history.length) + ' 个 epoch 点</div>' +
-    metricRows +
+  return '<section class="card"><h2>训练 <span class="tag">' + esc(status.stage || "—") + '</span>' +
+    '<span class="status-chip ' + statusClass(status) + '">' + esc(statusText(status)) + '</span></h2>' +
+    '<div class="sub">记录 ' + esc(history.length) + ' 个 epoch 点</div>' +
+    metricCards(status, defs) +
     '<div class="kv" style="margin-top:14px">' +
     '<div class="row"><div class="k">epoch</div><div class="v">' + esc((status.epoch ?? 0) + " / " + (status.total_epochs ?? "?")) + '</div></div>' +
-    '<div class="row"><div class="k">mode</div><div class="v">' + esc(modeLabel(status.mode, data)) + '</div></div>' +
+    '<div class="row"><div class="k">mode</div><div class="v">' + esc(modeLabel(status.mode)) + '</div></div>' +
     '<div class="row"><div class="k">model in / out</div><div class="v small">' + esc(status.model_in || "—") + '<br>→ ' + esc(status.output || "—") + '</div></div>' +
     '<div class="row"><div class="k">dataset</div><div class="v small">' + esc(dataset || "—") + '</div></div>' +
     '</div>' +
-    '<div class="note">历史帧档位：' + esc(status.history_tier || status.input?.history_tier || "—") + ' · input tensor ' +
-    esc((status.input?.input_width ?? "?") + "×" + (status.input?.input_height ?? "?") + "×" + (status.input?.input_channels ?? "?")) + '</div>' +
+    '<div class="note">历史帧档位：' + esc(status.history_tier || status.input?.history_tier || "—") +
+    ' · input tensor ' + esc((status.input?.input_width ?? "?") + "×" + (status.input?.input_height ?? "?") + "×" + (status.input?.input_channels ?? "?")) + '</div>' +
     '</section>';
 }
-
 function rolloutCard(data) {
   const status = data.rollout;
   if (!status) {
-    return '<section class="card"><h2>Live rollout / 实时采集 <span class="tag">opt-in</span></h2>' +
-      '<div class="empty">还没有 live rollout 状态。给 run_bot 加<br><span class="paths">--rl-debug-dir bot/rl_models/runtime</span></div></section>';
+    return '<section class="card"><h2>实时 rollout <span class="tag">opt-in</span></h2>' +
+      '<div class="empty">还没有 live rollout 状态。给 run_bot 加上<br><span class="paths">--rl-debug-dir bot/rl_models/runtime</span></div></section>';
   }
   const tracker = status.tracker || {};
   const history = Array.isArray(status.history) ? status.history : [];
   const series = [
-    { key: "total_reward", label: "total reward", color: "#ffb86b" },
+    { key: "total_reward", label: "total reward", color: "#ffbd7e" },
     { key: "hp_lost", label: "HP lost", color: "#ff7b8a" },
-    { key: "kills", label: "progress events", color: "#6ee7a8" },
-    { key: "pickups", label: "pickups", color: "#63e6ff" },
+    { key: "kills", label: "progress events", color: "#67e8a5" },
+    { key: "pickups", label: "pickups", color: "#68e4ff" },
   ];
   const metrics = {
     transitions: status.transitions,
@@ -404,72 +881,180 @@ function rolloutCard(data) {
   const charts = series.map((d) => {
     const values = history.map((row) => row[d.key]).filter((v) => v !== undefined && v !== null);
     const latest = values.length ? values[values.length - 1] : "—";
-    return '<div class="metric"><div class="k">' + esc(d.label) + ' · ' + esc(num(latest, 2)) + '</div>' + spark(values, d.color) + '</div>';
+    return '<div class="metric"><div class="k">' + esc(d.label) + ' · ' + esc(num(latest, 2)) + '</div>' +
+      spark(values, d.color) + '</div>';
   }).join("");
   const parts = status.last_reward_parts || {};
   const partRows = Object.entries(parts).map(([key, value]) =>
     '<tr><td class="term">' + esc(key) + '</td><td class="num">' + esc(num(value, 4)) + '</td></tr>').join("");
   const attackSteps = Number(tracker.engage_steps || 0) + Number(tracker.whiff_steps || 0);
   const whiffRate = attackSteps > 0 ? Number(tracker.whiff_steps || 0) / attackSteps : 0;
-  return '<section class="card"><h2>Live rollout / 实时采集 <span class="tag">' + esc(status.mode || "—") + '</span><span class="status-chip ' + statusClass(status) + '">' + esc(statusText(status)) + '</span></h2>' +
+  return '<section class="card"><h2>实时 rollout <span class="tag">' + esc(modeLabel(status.mode)) + '</span>' +
+    '<span class="status-chip ' + statusClass(status) + '">' + esc(statusText(status)) + '</span></h2>' +
     '<div class="sub">policy · ' + esc(status.policy || "—") + ' · deterministic=' + esc(String(status.deterministic ?? false)) +
-    ' · 空击率 ' + (whiffRate * 100).toFixed(1) + '% (' + esc(num(tracker.whiff_steps || 0, 0)) + '/' + esc(num(attackSteps, 0)) + ' 次攻击)</div>' +
+    ' · 空挥率 ' + (whiffRate * 100).toFixed(1) + '% (' + esc(num(tracker.whiff_steps || 0, 0)) + '/' + esc(num(attackSteps, 0)) + ' 次攻击)</div>' +
     '<div class="metrics">' + cards + '</div>' +
     '<div class="metrics" style="margin-top:12px">' + charts + '</div>' +
     (partRows ? '<div class="table-wrap" style="margin-top:14px"><table><tr><th>last reward part</th><th>value</th></tr>' + partRows + '</table></div>' : '') +
     '</section>';
 }
-
-function idleCommands() {
-  return '<section class="card"><h2>如何开始</h2><div class="sub">训练脚本默认把状态写入 runtime 目录；面板每 1 秒轮询。</div>' +
-    '<div class="commands">python scripts/rl_bc.py --dataset &lt;expert_dir&gt; --output &lt;motion.pt&gt; --history-frames 2\n' +
-    'python scripts/rl_train.py --dataset &lt;rollout_dir&gt; --model &lt;motion.pt&gt; --output &lt;ppo.pt&gt;\n' +
-    'python bot/run_bot.py ... --rl-policy &lt;policy.pt&gt; --rl-debug-dir bot/rl_models/runtime\n\n' +
-    'python scripts/rl_dashboard.py --open</div>\n' +
-    '<div class="note">演示/静态信息不会伪装成训练；需要状态文件存在才会显示进度。</div></section>';
+function commandsCard() {
+  return '<section class="card"><h2>命令行入口 <span class="tag">advanced</span></h2>' +
+    '<div class="sub">上面的面板会调用同一套脚本；忘记 GUI 时也可以手动启动。</div>' +
+    '<div class="commands">.venv\\Scripts\\python.exe .\\scripts\\rl_flywheel.py --mode dodge --state-file bot\\rl_models\\runtime\\flywheel_dodge_state.json\n' +
+    '&nbsp;&nbsp;（重新开始：加 --fresh --policy bot\\rl_models\\models\\dodge\\dodge_motion_ppo_044.pt）\n' +
+    '.venv\\Scripts\\python.exe .\\bot\\admin_client.py list\n' +
+    '&nbsp;&nbsp;（停止 live job：admin_client.py kill &lt;id&gt;）</div>' +
+    '<div class="note">面板的“启动训练”会为选中的模式启动独立 python 进程；“停止训练”会终止 flywheel、PPO 子进程和当前 live rollout。</div></section>';
 }
-
 function render(data) {
   const y = window.scrollY;
   const html = stageBanner(data) +
     '<div class="grid">' +
       '<div>' + inputSection(data) + rewardsSection(data) + '</div>' +
-      '<div>' + flywheelCard(data) + trainingCard(data) + rolloutCard(data) + '</div>' +
-    '</div>' + idleCommands();
+      '<div>' + flywheelDetail(data) + trainingCard(data) + rolloutCard(data) + '</div>' +
+    '</div>' + commandsCard();
   $("app").innerHTML = html;
   window.scrollTo(0, y);
   $("clock").textContent = new Date().toLocaleTimeString();
 }
-
 function setLive(ok, text, cls = "") {
   $("liveDot").className = "dot " + (ok ? "on " : "") + cls;
   $("liveText").textContent = text;
 }
-
-async function poll() {
-  if (S.paused) return;
+async function postControl(path, payload) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Dashboard-Control": "1",
+    },
+    body: JSON.stringify(payload || {}),
+  });
+  let result;
+  try { result = await response.json(); }
+  catch (_error) { result = { ok: false, error: "HTTP " + response.status }; }
+  if (!response.ok && result.ok === undefined) result.ok = false;
+  if (!response.ok && result.error === undefined) result.error = "HTTP " + response.status;
+  return result;
+}
+async function startTraining() {
+  if (S.busy) return;
+  if (!S.fresh && !S.data) return;
+  if (S.fresh && !S.policy) {
+    setMessage("请选择一个策略检查点。", "error");
+    return;
+  }
+  if (S.fresh && !window.confirm("重新开始会重置该模式的飞轮历史，确定继续吗？")) return;
+  S.busy = true;
+  setMessage("正在启动 " + modeLabel(S.mode) + " 训练…", "info");
+  updateControl(S.data);
+  try {
+    const payload = { mode: S.mode, fresh: S.fresh, cycles: Number(S.cycles) || 0 };
+    if (S.fresh) payload.policy = S.policy;
+    const result = await postControl("/api/flywheel/start", payload);
+    if (!result.ok) {
+      setMessage("启动失败：" + (result.error || "未知错误"), "error");
+    } else {
+      S.mode = result.mode || S.mode;
+      S.fresh = false;
+      S.userMode = true;
+      setMessage("已启动 " + modeLabel(S.mode) + " 飞轮（PID " + result.pid + "）。", "success");
+    }
+  } catch (error) {
+    setMessage("启动请求失败：" + String(error && error.message || error), "error");
+  }
+  S.busy = false;
+  updateControl(S.data);
+  poll(true);
+}
+async function stopTraining() {
+  if (S.busy) return;
+  if (!window.confirm("停止所有正在运行的飞轮、PPO 子进程和 live rollout？")) return;
+  S.busy = true;
+  setMessage("正在停止训练…", "info");
+  updateControl(S.data);
+  try {
+    const result = await postControl("/api/flywheel/stop", {});
+    if (!result.ok) {
+      const tail = (result.remaining_pids || []).join(", ");
+      setMessage("停止未完全成功：" + (result.error || ("剩余进程 " + (tail || "见日志"))) + "。请检查终端和 admin 任务。", "error");
+    } else {
+      const modes = (result.stopped_modes || []).map(modeLabel).join("、");
+      setMessage("已停止训练。" + (modes ? " 状态已更新：" + modes : ""), "success");
+    }
+  } catch (error) {
+    setMessage("停止请求失败：" + String(error && error.message || error), "error");
+  }
+  S.busy = false;
+  updateControl(S.data);
+  poll(true);
+}
+async function poll(force = false) {
+  if (S.paused && !force) return;
   try {
     const response = await fetch("/api/status", { cache: "no-store" });
     if (!response.ok) throw new Error("HTTP " + response.status);
     const data = await response.json();
-    S.data = data; S.error = null;
-    const active = currentStatus(data);
-    if (active && active._stale) setLive(true, "STALE", "warn");
-    else setLive(true, "LIVE");
+    S.data = data;
+    S.error = null;
+    // The header chip is the connection state.  Stale data is shown on the
+    // stage chip instead, so a stopped trainer does not look disconnected.
+    setLive(true, "LIVE");
+    updateControl(data);
     render(data);
   } catch (error) {
     S.error = String(error && error.message || error);
     setLive(false, "DISCONNECTED", "bad");
-    if (!S.data) {
-      $("app").innerHTML = '<section class="card"><h2>本地训练面板</h2><div class="empty">无法读取状态：' + esc(S.error) + '<br>请确认 dashboard 与训练状态文件在同一项目目录。</div></section>';
+    unlessNoData();
+  }
+}
+function unlessNoData() {
+  if (!S.data) {
+    $("app").innerHTML = '<section class="card"><h2>本地训练面板</h2><div class="empty">无法读取状态：' +
+      esc(S.error) + '<br>请确认 dashboard 与训练状态文件在同一项目目录。</div></section>';
+    if (!S.busy) {
+      $("controlBadge").textContent = "连接断开";
+      $("controlSignal").className = "control-signal warn";
     }
   }
 }
 
+document.querySelectorAll(".mode-card").forEach((card) => {
+  card.addEventListener("click", () => {
+    if (!S.data) return;
+    S.mode = card.dataset.mode;
+    S.userMode = true;
+    const fw = fwMap(S.data)[S.mode];
+    S.fresh = !(fw && fw.can_resume);
+    S.policy = defaultPolicy(S.data, S.mode);
+    setMessage("", "info");
+    updateControl(S.data);
+  });
+});
+$("resumeBtn").addEventListener("click", () => {
+  if ($("resumeBtn").disabled) return;
+  S.fresh = false;
+  updateControl(S.data);
+});
+$("freshBtn").addEventListener("click", () => {
+  if ($("freshBtn").disabled) return;
+  S.fresh = true;
+  updateControl(S.data);
+});
+$("policySelect").addEventListener("change", () => {
+  S.policy = $("policySelect").value;
+});
+$("cyclesInput").addEventListener("input", () => {
+  const value = Number.parseInt($("cyclesInput").value, 10);
+  S.cycles = Number.isFinite(value) && value >= 0 ? Math.min(100000, value) : 0;
+});
+$("startBtn").addEventListener("click", startTraining);
+$("stopBtn").addEventListener("click", stopTraining);
 $("pauseBtn").addEventListener("click", () => {
   S.paused = !S.paused;
-  $("pauseBtn").textContent = S.paused ? "继续刷新" : "暂停刷新";
-  if (!S.paused) poll();
+  $("pauseBtn").textContent = S.paused ? "恢复刷新" : "暂停刷新";
+  if (!S.paused) poll(true);
 });
 poll();
 S.timer = setInterval(poll, 1000);
