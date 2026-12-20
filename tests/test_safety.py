@@ -41,6 +41,66 @@ def test_ground_rope_cling_is_distinguished_from_the_third_floor():
     assert run_bot.classify_hunting_floor(179.19) == "third"
 
 
+def test_screen_state_prefers_the_better_warning_success_match(monkeypatch):
+    image = np.full((768, 1366, 3), 90, dtype=np.uint8)
+    fake_io = SimpleNamespace(
+        ensure_window_on_screen=lambda: False,
+        capture=lambda **_kwargs: image,
+    )
+    bot = SimpleNamespace(
+        io=fake_io,
+        v=SimpleNamespace(is_lie_detector=lambda _frame: False),
+        log=lambda _message: None,
+    )
+    monkeypatch.setattr(run_bot, "minigame_box_visible", lambda _frame: False)
+    monkeypatch.setattr(run_bot, "success_dialog_click_point",
+                        lambda _frame: (798.0, 442.0, 0.866))
+    monkeypatch.setattr(run_bot, "warning_dialog_point",
+                        lambda _frame: (801.0, 441.0, 0.938))
+    assert run_bot._screen_state(bot) == "warning"
+
+    monkeypatch.setattr(run_bot, "success_dialog_click_point",
+                        lambda _frame: (752.0, 428.0, 0.99))
+    monkeypatch.setattr(run_bot, "warning_dialog_point",
+                        lambda _frame: (755.0, 427.0, 0.80))
+    assert run_bot._screen_state(bot) == "success"
+
+
+def test_screen_state_accepts_a_readable_hud_without_a_player_dot(monkeypatch):
+    image = np.full((768, 1366, 3), 90, dtype=np.uint8)
+    fake_io = SimpleNamespace(
+        ensure_window_on_screen=lambda: False,
+        capture=lambda **_kwargs: image,
+    )
+    bot = SimpleNamespace(
+        io=fake_io,
+        v=SimpleNamespace(is_lie_detector=lambda _frame: False),
+        log=lambda _message: None,
+    )
+    monkeypatch.setattr(run_bot, "minigame_box_visible", lambda _frame: False)
+    monkeypatch.setattr(run_bot, "success_dialog_click_point",
+                        lambda _frame: None)
+    monkeypatch.setattr(run_bot, "warning_dialog_point",
+                        lambda _frame: None)
+    monkeypatch.setattr(run_bot, "read_hud",
+                        lambda _frame: (100, 50, 10.0))
+    assert run_bot._screen_state(bot) == "normal"
+
+
+def test_lie_recovery_clicks_success_dialog_then_routes(monkeypatch):
+    states = iter(["success", "normal"])
+    clicks = []
+    bot = SimpleNamespace(log=lambda _message: None)
+    monkeypatch.setattr(run_bot, "_screen_state",
+                        lambda _bot: next(states))
+    monkeypatch.setattr(run_bot, "_click_lie_success_dialog",
+                        lambda _bot: clicks.append(True) or True)
+    monkeypatch.setattr(run_bot, "_recover_hidden_map", lambda _bot: True)
+    monkeypatch.setattr(run_bot.time, "sleep", lambda _seconds: None)
+    assert run_bot._recover_after_lie_failure(bot) == "recovered"
+    assert clicks
+
+
 def test_rl_mode_disables_legacy_pickup_heuristics():
     bot = object.__new__(run_bot.LiveBot)
     bot.args = SimpleNamespace(auto_pickup=True)

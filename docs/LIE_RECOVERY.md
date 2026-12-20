@@ -98,3 +98,37 @@ a separate crash introduced by the stuck-floor guard commit `b9b214a`:
 `AttributeError`.  The same commit's `reset_after_lie_detector()` also
 referenced an undefined `obs` variable.  Both are fixed in `bot/run_bot.py`;
 the flywheel was resumed as cycle 2 using PPO003 and is writing PPO006.
+
+## 2026-12-20 11:52-13:45 incident: the confirmation modal was never clicked
+
+The 11:52 check failed after 18 seconds of tracking
+(`docs/evidence/lie_failure_20261220_115236.json`:
+`box gone; reached_track=True; success_banner=False`).  The account therefore
+entered the Truth Booth and eventually showed the account warning.  Three
+recovery bugs then combined into a two-hour wait:
+
+1. The account-warning modal also matches the blue success template.  The
+   warning scored 0.938 and the success template 0.866, but `_screen_state`
+   tested success first and returned `success`.  `_recover_after_lie_failure`
+   had no `success` branch, so it looped forever without clicking 确认.
+2. The game window drifted off-screen while the direct lie-recovery captures
+   bypassed the RL loop's recenter.  The black frames read as `dark` or
+   `unknown`, producing repeated 900-second Truth Booth waits.
+3. Even after dismissing the warning, the town's player marker is a yellow
+   diamond that the hidden-map dot detector does not find; `_screen_state`
+   returned `unknown` and never invoked the town route.
+
+Fixed:
+
+- choose warning vs success by the higher template score, and handle
+  `success` in both `_wait_out_truth_booth` and `_recover_after_lie_failure`;
+- recenter the game window in `_screen_state` and both confirm-click helpers;
+- accept a readable HUD with no minimap dot as a normal town screen;
+- replace the blind town walk with a SIFT-registered town minimap route:
+  lower street -> rope at x=-2209 -> upper street -> west00 at x=-2279,
+  including a full dismount from the rope and a map-loading wait before any
+  post-portal movement;
+- verified live: warning 确认 clicked, town marker located, rope climbed and
+  construction map reached; the construction route then resumes.
+
+Tests: 152 passed.

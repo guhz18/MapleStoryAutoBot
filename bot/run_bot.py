@@ -2982,6 +2982,13 @@ def _alert_beep() -> None:
 def _screen_state(bot) -> str:
     """Classify the current screen for post-lie-detector recovery."""
     try:
+        # These recovery helpers capture directly (unlike capture_checked()),
+        # so they must recentre the window themselves.  A window that drifted
+        # off-screen produced black frames and looked like an endless Truth
+        # Booth darkness.
+        if bot.io.ensure_window_on_screen():
+            bot.log("lie recovery: recentered off-screen game window")
+            time.sleep(0.25)
         img = bot.io.capture(focus=True)
         arr = np.asarray(img)
         if arr.ndim != 3:
@@ -2993,14 +3000,18 @@ def _screen_state(bot) -> str:
             return "prep"
         if minigame_box_visible(img):
             return "minigame"
-        if success_dialog_click_point(img) is not None:
-            return "success"
-        if warning_dialog_point(img) is not None:
-            return "warning"
-        try:
-            find_player_dot(arr)
-        except Exception:
-            return "unknown"
+        success_point = success_dialog_click_point(img)
+        warning_point = warning_dialog_point(img)
+        if success_point is not None or warning_point is not None:
+            # The warning panel ("非法程序") also matches the blue success
+            # template.  The warning score is higher on the real warning;
+            # choosing the higher score avoids misclassifying it as success,
+            # where the failure-recovery loop would wait forever without
+            # clicking its 确认 button.
+            if success_point is not None and warning_point is not None:
+                return ("warning" if warning_point[2] >= success_point[2]
+                        else "success")
+            return "warning" if warning_point is not None else "success"
         try:
             hp, _mp, exp = read_hud(arr)
         except Exception:
@@ -3010,6 +3021,10 @@ def _screen_state(bot) -> str:
         # as zeros.  Do not resume farming on that kind of frame.
         if hp <= 0 or exp <= 0:
             return "unknown"
+        # In town maps the minimap player dot can be a different colour or be
+        # hidden behind a nameplate, while the HUD is perfectly readable.
+        # HUD + no modal is enough to know we are back on a normal screen and
+        # can invoke the town->construction route.
         return "normal"
     except Exception:
         return "unknown"
@@ -3052,6 +3067,8 @@ def _wait_after_lie(bot, timeout: float = 10.0) -> str:
 def _click_lie_success_dialog(bot) -> bool:
     """Click the success dialog's 确认 button (modal blocks all other input)."""
     try:
+        if bot.io.ensure_window_on_screen():
+            time.sleep(0.2)
         img = bot.io.capture(focus=True)
         point = success_dialog_click_point(img)
         if point is None:
@@ -3077,6 +3094,8 @@ def _click_lie_success_dialog(bot) -> bool:
 def _click_warning_dialog(bot) -> bool:
     """Click the account-warning 确认 button if it is on screen."""
     try:
+        if bot.io.ensure_window_on_screen():
+            time.sleep(0.2)
         img = bot.io.capture(focus=True)
         point = warning_dialog_point(img)
         if point is None:
@@ -3117,16 +3136,20 @@ def _wait_out_truth_booth(bot, timeout: float | None = None) -> str:
             last_log = now
             bot.log(f"truth booth wait: state={state}, "
                     f"remaining={max(0, int(deadline - now))}s")
-        if state == "warning":
+        if state in ("warning", "success"):
             saw_warning = True
-            if _click_warning_dialog(bot):
+            clicked = (_click_warning_dialog(bot) if state == "warning"
+                       else _click_lie_success_dialog(bot))
+            if clicked:
                 # Confirm actually cleared the modal before returning.
                 for _ in range(8):
                     time.sleep(0.4)
                     after = _screen_state(bot)
-                    if after != "warning":
-                        bot.log(f"account warning dismissed; screen now {after}")
-                        return "warning_dismissed"
+                    if after != state:
+                        label = ("account warning" if state == "warning"
+                                 else "lie success dialog")
+                        bot.log(f"{label} dismissed; screen now {after}")
+                        return f"{state}_dismissed"
         elif state == "normal":
             # Once the jail has been seen, a normal map means the warning was
             # dismissed (by us or by a human).  Do not misread a normal map
@@ -3171,6 +3194,15 @@ def _recover_after_lie_failure(bot) -> str:
         if state in ("prep", "minigame"):
             bot.log("lie recovery: a fresh lie-detector check appeared")
             return "retry_solver"
+        if state == "success":
+            # A success/confirmation modal can still be on screen after a
+            # failed check (or a false match).  Its 确认 button blocks all
+            # movement, so route attempts would do nothing until it is gone.
+            bot.log("lie recovery: success/confirmation dialog visible; clicking confirm")
+            if not _click_lie_success_dialog(bot):
+                _click_warning_dialog(bot)
+            time.sleep(0.6)
+            continue
         if state in ("dark", "warning"):
             outcome = _wait_out_truth_booth(bot)
             bot.log(f"lie recovery: truth booth/warning result={outcome}")

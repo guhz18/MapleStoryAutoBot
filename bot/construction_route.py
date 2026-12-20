@@ -30,8 +30,25 @@ ASSET_DIRS = (
 )
 API_MINIMAP = "minimap-103010000.png"
 MAP_RENDER = "map-103010000.png"
+TOWN_API_MINIMAP = "minimap-103000000.png"
 MINIMAP_CROP = (0, 100, 340, 265)  # physical pixels around the minimap body
 MAP_W, MAP_H = 2049, 1152
+
+# Calibration from the town API minimap (344x125, map bounds 5510x2015,
+# centerX=2579, centerY=1237).  The y offset was verified against the
+# lower/upper Kerning streets: the far-left lower street at world y=306 maps
+# to the observed yellow marker at api y=91.2.
+TOWN_X_SCALE = 16.017441860465115  # 5510 / 344
+TOWN_X_OFFSET = 2579.0
+TOWN_Y_SCALE = 16.06
+TOWN_Y_OFFSET = 1158.7
+TOWN_ROPE_X = -2209.0
+# The player marker is about 45 world px below the floor (same convention as
+# the construction route's Position.y), so the upper street floor at y=156
+# appears at calibrated y≈201 and api y≈84.6.  The lower street y=306 appears
+# at api y≈93.6.  The midpoint is used as the climb-success threshold.
+TOWN_ROPE_UPPER_Y = 201.0
+TOWN_WEST00_X = -2279.0
 
 
 @dataclass
@@ -53,10 +70,17 @@ def _asset(name: str) -> Path | None:
 class MinimapLocator:
     """Register the in-game minimap to the API minimap and find the player."""
 
-    def __init__(self) -> None:
-        path = _asset(API_MINIMAP)
+    def __init__(self, api_minimap: str = API_MINIMAP, *,
+                 x_scale: float = 16.05, x_offset: float = 2915.0,
+                 y_scale: float = 16.06, y_offset: float = 147.0) -> None:
+        path = _asset(api_minimap)
         if path is None:
-            raise FileNotFoundError(API_MINIMAP)
+            raise FileNotFoundError(api_minimap)
+        self.api_minimap = api_minimap
+        self.x_scale = float(x_scale)
+        self.x_offset = float(x_offset)
+        self.y_scale = float(y_scale)
+        self.y_offset = float(y_offset)
         self.api = cv2.imread(str(path), cv2.IMREAD_COLOR)
         self.sift = cv2.SIFT_create(nfeatures=3000)
         self.api_kp, self.api_desc = self.sift.detectAndCompute(
@@ -116,8 +140,8 @@ class MinimapLocator:
                 return None
             api = nearest
         self.last_api = (float(api[0]), float(api[1]))
-        world_x = float(api[0]) * 16.05 - 2915.0
-        world_y = float(api[1]) * 16.06 - 147.0
+        world_x = float(api[0]) * self.x_scale - self.x_offset
+        world_y = float(api[1]) * self.y_scale - self.y_offset
         return Position(world_x, world_y, (float(api[0]), float(api[1])),
                         int(mask.sum()))
 
@@ -576,23 +600,166 @@ def _construction_locator(locator: MinimapLocator, io: GameIO):
 
 
 def town_to_construction(io: GameIO, log=print, *, timeout: float = 120.0) -> bool:
-    """Walk the upper Kerning street left to west00 and press Up.
+    """Navigate Kerning City to construction (103010000).
 
-    After a Truth Booth failure the character respawns on the upper street.
-    The street is continuous to the far-left wall, so the robust part is a
-    long left walk; the portal is just right of the wall.  We scan a small
-    strip with Up until the construction minimap registers, rather than
-    relying on a fixed hold duration.
+    The earlier blind route assumed the character respawned on the upper
+    street.  It actually respawns at the far-left lower street, while west00
+    is on the upper street; the only connection is the rope at x=-2209.
+    Register the in-game town minimap to the API minimap, locate the yellow
+    marker, walk to that rope, climb, then walk left to west00 and press Up.
     """
     deadline = time.monotonic() + timeout
-    locator = MinimapLocator()
+    construction = MinimapLocator()
+    try:
+        if io.ensure_window_on_screen():
+            time.sleep(0.25)
+    except Exception:
+        pass
     io.focus(settle=0.15)
     io.release_all_keys()
-    pos = _construction_locator(locator, io)
+    pos = _construction_locator(construction, io)
     if pos is not None:
         log("town route: already in the construction site")
         return True
-    log("town route: walking left along the upper Kerney street")
+
+    town = MinimapLocator(
+        TOWN_API_MINIMAP,
+        x_scale=TOWN_X_SCALE, x_offset=TOWN_X_OFFSET,
+        y_scale=TOWN_Y_SCALE, y_offset=TOWN_Y_OFFSET,
+    )
+
+    def locate():
+        for _ in range(3):
+            try:
+                rgb = np.asarray(io.capture(focus=False))
+            except Exception:
+                rgb = None
+            if rgb is not None:
+                found = town.locate(rgb)
+                if found is not None:
+                    return found
+            time.sleep(0.12)
+        return None
+
+    rope_api = (TOWN_ROPE_X + TOWN_X_OFFSET) / TOWN_X_SCALE
+    portal_api = (TOWN_WEST00_X + TOWN_X_OFFSET) / TOWN_X_SCALE
+    upper_api_y = (TOWN_ROPE_UPPER_Y + TOWN_Y_OFFSET) / TOWN_Y_SCALE
+    p = locate()
+    if p is None:
+        log("town route: town minimap did not register; trying blind left scan")
+        return _town_blind_route(io, log, deadline, construction)
+    log(f"town route: at api=({p.api[0]:.1f},{p.api[1]:.1f}) "
+        f"world=({p.x:.0f},{p.y:.0f})")
+
+    def pulse(direction: str, duration: float = 0.12) -> None:
+        io.key_down(direction)
+        try:
+            time.sleep(duration)
+        finally:
+            io.key_up(direction)
+        time.sleep(0.08)
+
+    def align_x(target_api_x: float, tolerance: float = 0.65) -> bool:
+        """Walk horizontally until the marker is over a target API x."""
+        for _ in range(90):
+            if time.monotonic() > deadline:
+                return False
+            current = locate()
+            if current is None:
+                time.sleep(0.1)
+                continue
+            dx = target_api_x - current.api[0]
+            if abs(dx) <= tolerance:
+                return True
+            # Slow down near the target so a 0.12 s pulse cannot overshoot.
+            duration = 0.12 if abs(dx) > 2.0 else 0.05
+            pulse("right" if dx > 0 else "left", duration)
+        return False
+
+    if not align_x(rope_api):
+        log("town route: could not align to the rope at x=-2209")
+        return False
+    p = locate()
+    if p is None:
+        return False
+    if p.api[1] > upper_api_y + 1.2:
+        log("town route: climbing the rope from the lower street")
+        for attempt in range(10):
+            if time.monotonic() > deadline:
+                break
+            p = locate()
+            if p is None:
+                break
+            if p.api[1] <= upper_api_y + 1.2:
+                break
+            before_y = p.api[1]
+            io.key_down("up")
+            try:
+                time.sleep(0.65)
+            finally:
+                io.key_up("up")
+            time.sleep(0.15)
+            after = locate()
+            if after is not None and after.api[1] < before_y - 0.4:
+                continue
+            # Rope grabbing needs a jump from some footholds.
+            io.key_down("up")
+            try:
+                time.sleep(0.08)
+                io.tap("alt", 0.08, 0.0)
+                time.sleep(1.0)
+            finally:
+                io.key_up("up")
+            time.sleep(0.2)
+            _ = align_x(rope_api)
+        p = locate()
+        if p is None or p.api[1] > upper_api_y + 1.2:
+            log("town route: rope climb to the upper street failed")
+            return _town_blind_route(io, log, deadline, construction)
+        # At the rope top the marker is already at the upper-street y band,
+        # but holding Up for a moment is what actually steps the character
+        # off the rope.  Without this the following left walk does nothing.
+        io.key_down("up")
+        try:
+            time.sleep(0.9)
+        finally:
+            io.key_up("up")
+        time.sleep(0.2)
+        log(f"town route: climbed to upper street api=({p.api[0]:.1f},{p.api[1]:.1f})")
+
+    if not align_x(portal_api):
+        log("town route: could not align to west00")
+        return False
+    # Press Up on west00.  If the portal did not fire, scan a small strip
+    # around it; a one-step miss should not end the whole return route.
+    for attempt in range(6):
+        if time.monotonic() > deadline:
+            break
+        io.key_down("up")
+        try:
+            time.sleep(0.8)
+        finally:
+            io.key_up("up")
+        # Map loading can take over a second.  Keep checking the construction
+        # minimap before sending any corrective movement; a premature
+        # left/right pulse in the new map can walk back into the return portal.
+        pos = None
+        for _ in range(12):
+            time.sleep(0.35)
+            pos = _construction_locator(construction, io)
+            if pos is not None:
+                log(f"town route: entered construction at x={pos.x:.0f} y={pos.y:.0f}")
+                return True
+        align_x(portal_api)
+        pulse("left" if attempt % 2 == 0 else "right", 0.08)
+    log("town route: west00 portal was not reached")
+    return False
+
+
+def _town_blind_route(io: GameIO, log, deadline: float,
+                      construction: MinimapLocator) -> bool:
+    """Last-resort horizontal scan when the town minimap cannot be matched."""
+    log("town route: blind left scan fallback")
     io.key_down("left")
     try:
         time.sleep(18.0)
@@ -600,8 +767,6 @@ def town_to_construction(io: GameIO, log=print, *, timeout: float = 120.0) -> bo
         io.key_up("left")
     io.release_all_keys()
     time.sleep(0.5)
-    # We are at the far-left wall.  The west00 portal at x=-2279 sits about
-    # 96 world units to the right.  Search a strip with Up as we step right.
     for step in range(14):
         if time.monotonic() > deadline:
             break
@@ -617,16 +782,20 @@ def town_to_construction(io: GameIO, log=print, *, timeout: float = 120.0) -> bo
         finally:
             io.key_up("up")
         time.sleep(1.2)
-        pos = _construction_locator(locator, io)
+        pos = _construction_locator(construction, io)
         if pos is not None:
             log(f"town route: entered construction at x={pos.x:.0f} y={pos.y:.0f}")
             return True
-    log("town route: west00 portal was not reached")
     return False
 
 
 def run_route(log=print) -> int:
     io = GameIO()
+    try:
+        if io.ensure_window_on_screen():
+            time.sleep(0.25)
+    except Exception:
+        pass
     locator = MinimapLocator()
     pos = _construction_locator(locator, io)
     if pos is None:

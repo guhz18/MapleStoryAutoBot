@@ -11,6 +11,7 @@ Thumbs.db
 # and local bridge credentials and must never be committed.
 bot/logs/
 bot/captures/
+bot/lie_reports/
 bot/admin_token.txt
 bot/live_status.json
 bot/live_history.csv
