@@ -1,0 +1,62 @@
+{
+  "reasons": [
+    "PPO value_loss=302.5924165837905",
+    "PPO mean_reward=-1.5189045667648315",
+    "no_kill_penalty=1463.1893395750365",
+    "progress_events=2",
+    "abnormal live stop: ground recovery failed"
+  ],
+  "metrics": {
+    "summary_path": "D:\\GHz_Spark\\MapleStoryAuto\\MapleStoryAutoBot\\bot\\rl_data\\datasets\\rollouts\\dodge\\20261220_103933_dodge_fly_c11_a13\\summary_20261220_110045.json",
+    "transitions": 1082,
+    "episodes": 196,
+    "progress_events": 2,
+    "clean_progress": 0,
+    "exp_gain": 1.2048192771084345,
+    "hp_lost": 30.0,
+    "pickups": 24,
+    "pickup_attempts": 248,
+    "whiff_steps": 63,
+    "engage_steps": 431,
+    "attack_steps": 494,
+    "whiff_rate": 0.12753036437246965,
+    "progress_per_minute": 0.0945658132009959,
+    "exp_per_minute": 0.05696735734999757,
+    "hp_loss_per_minute": 1.4184871980149385,
+    "pickups_per_minute": 1.1347897584119508,
+    "total_reward": -1643.4547261960813,
+    "no_kill_penalty_total": 1463.1893395750365,
+    "whiff_penalty_total": 31.5,
+    "history_interval_seconds": 0.08425845443817166,
+    "started_at": "2026-12-20T10:39:35",
+    "ended_at": "2026-12-20T11:00:44"
+  },
+  "events": {
+    "live_log": "D:\\GHz_Spark\\MapleStoryAuto\\MapleStoryAutoBot\\bot\\logs\\job_496_run_bot.log",
+    "manual_stop": false,
+    "critical_warning": false,
+    "warning_lines": [],
+    "lie_detector_detections": 1,
+    "lie_detector_failures": 0,
+    "lie_detector_recoveries": 0,
+    "potions_exhausted": false,
+    "channel_resets": 0,
+    "ground_recovery_failures": 1,
+    "floor_switch_failures": 1,
+    "floor_switch_recoveries": 1,
+    "r2_climb_failures": 1,
+    "left_supported_floor": 0,
+    "level_ups": 0,
+    "abnormal_stops": [
+      "ground recovery failed"
+    ]
+  },
+  "ppo": {
+    "policy_loss": 0.095168534326641,
+    "value_loss": 302.5924165837905,
+    "entropy": 1.183980269905399,
+    "steps": 1082.0,
+    "dataset_episodes": 1,
+    "mean_reward": -1.5189045667648315
+  }
+}

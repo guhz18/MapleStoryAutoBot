@@ -1,0 +1,60 @@
+{
+  "reasons": [
+    "transitions=337",
+    "progress_events=1",
+    "abnormal live stop: left supported floor after channel reset"
+  ],
+  "metrics": {
+    "summary_path": "D:\\GHz_Spark\\MapleStoryAuto\\MapleStoryAutoBot\\bot\\rl_data\\datasets\\rollouts\\dodge\\20261220_182835_dodge_fly_c16_a14\\summary_20261220_183419.json",
+    "transitions": 337,
+    "episodes": 60,
+    "progress_events": 1,
+    "clean_progress": 0,
+    "exp_gain": 0.40160642570280913,
+    "hp_lost": 6.0,
+    "pickups": 0,
+    "pickup_attempts": 97,
+    "whiff_steps": 16,
+    "engage_steps": 76,
+    "attack_steps": 92,
+    "whiff_rate": 0.17391304347826086,
+    "progress_per_minute": 0.17534133007240862,
+    "exp_per_minute": 0.07041820484835651,
+    "hp_loss_per_minute": 1.0520479804344518,
+    "pickups_per_minute": 0.0,
+    "total_reward": -78.62415365583857,
+    "no_kill_penalty_total": 37.39199526323816,
+    "whiff_penalty_total": 8.0,
+    "history_interval_seconds": 0.0855517889696342,
+    "started_at": "2026-12-20T18:28:37",
+    "ended_at": "2026-12-20T18:34:19"
+  },
+  "events": {
+    "live_log": "D:\\GHz_Spark\\MapleStoryAuto\\MapleStoryAutoBot\\bot\\logs\\job_542_run_bot.log",
+    "manual_stop": false,
+    "critical_warning": false,
+    "warning_lines": [],
+    "lie_detector_detections": 0,
+    "lie_detector_failures": 0,
+    "lie_detector_recoveries": 0,
+    "potions_exhausted": false,
+    "channel_resets": 0,
+    "ground_recovery_failures": 0,
+    "floor_switch_failures": 0,
+    "floor_switch_recoveries": 0,
+    "r2_climb_failures": 0,
+    "left_supported_floor": 1,
+    "level_ups": 0,
+    "abnormal_stops": [
+      "left supported floor after channel reset"
+    ]
+  },
+  "ppo": {
+    "policy_loss": -0.06213140981429509,
+    "value_loss": 2.980467812716961,
+    "entropy": 1.4076056346297263,
+    "steps": 337.0,
+    "dataset_episodes": 1,
+    "mean_reward": -0.23330609500408173
+  }
+}

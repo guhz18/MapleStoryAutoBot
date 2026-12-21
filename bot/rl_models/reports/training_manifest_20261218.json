@@ -1,0 +1,22 @@
+{
+  "generated_at": "2026-12-18T11:45:57",
+  "git_commit": "3246d3770f9c8185888d478b0de2cb25bedfa0d8",
+  "models": {
+    "bot/rl_models/models/bc/bc_pickup_20261218_1024.pt": {
+      "size": 279775,
+      "sha256": "fa6a97258f12eea661be24510341e9474c26b547f3e2faf8e21e35fabac8b171"
+    },
+    "bot/rl_models/models/balanced/balanced_pickup_001.pt": {
+      "size": 279895,
+      "sha256": "806b96952da6e738e5f32b7f19f45ad68bb6312d79cb546b676cf1767bded204"
+    }
+  },
+  "status": "paused_after_lie_detector_account_warning",
+  "final_models": null,
+  "datasets": {
+    "expert_count": 6503,
+    "balanced_rollout": "bot/rl_data/datasets/rollouts/balanced/20261218_1103_base",
+    "balanced_transitions": 3619
+  },
+  "notes": "Final dodge/berserk models and independent evaluation are not complete. Character left in 废弃都市 (Kerning City) after lie-detector failure/account warning; no bot is running."
+}

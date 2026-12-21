@@ -1,0 +1,61 @@
+{
+  "reasons": [
+    "PPO value_loss=83.87961589831572",
+    "PPO mean_reward=-0.8678682446479797",
+    "no_kill_penalty=1191.4781456362873",
+    "abnormal live stop: left supported floor after channel reset"
+  ],
+  "metrics": {
+    "summary_path": "D:\\GHz_Spark\\MapleStoryAuto\\MapleStoryAutoBot\\bot\\rl_data\\datasets\\rollouts\\dodge\\20261220_184221_dodge_fly_c16_a18\\summary_20261220_191044.json",
+    "transitions": 1628,
+    "episodes": 290,
+    "progress_events": 4,
+    "clean_progress": 0,
+    "exp_gain": 2.00803212851406,
+    "hp_lost": 34.0,
+    "pickups": 4,
+    "pickup_attempts": 342,
+    "whiff_steps": 83,
+    "engage_steps": 626,
+    "attack_steps": 709,
+    "whiff_rate": 0.11706629055007052,
+    "progress_per_minute": 0.14127139640968908,
+    "exp_per_minute": 0.07091937570767537,
+    "hp_loss_per_minute": 1.2008068694823573,
+    "pickups_per_minute": 0.14127139640968908,
+    "total_reward": -1412.8895237200675,
+    "no_kill_penalty_total": 1191.4781456362873,
+    "whiff_penalty_total": 41.5,
+    "history_interval_seconds": 0.0834108550831026,
+    "started_at": "2026-12-20T18:42:23",
+    "ended_at": "2026-12-20T19:10:42"
+  },
+  "events": {
+    "live_log": "D:\\GHz_Spark\\MapleStoryAuto\\MapleStoryAutoBot\\bot\\logs\\job_550_run_bot.log",
+    "manual_stop": false,
+    "critical_warning": false,
+    "warning_lines": [],
+    "lie_detector_detections": 1,
+    "lie_detector_failures": 0,
+    "lie_detector_recoveries": 0,
+    "potions_exhausted": false,
+    "channel_resets": 0,
+    "ground_recovery_failures": 0,
+    "floor_switch_failures": 0,
+    "floor_switch_recoveries": 0,
+    "r2_climb_failures": 0,
+    "left_supported_floor": 1,
+    "level_ups": 0,
+    "abnormal_stops": [
+      "left supported floor after channel reset"
+    ]
+  },
+  "ppo": {
+    "policy_loss": 0.06034307076971834,
+    "value_loss": 83.87961589831572,
+    "entropy": 1.3612880244851113,
+    "steps": 1628.0,
+    "dataset_episodes": 1,
+    "mean_reward": -0.8678682446479797
+  }
+}

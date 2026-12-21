@@ -243,7 +243,12 @@ def _rollback_policy(state: dict, log: WheelLog, reason: str) -> bool:
     walk further back through the accepted lineage; a true stop only happens
     when no earlier accepted policy exists.
     """
-    current = str(state.get("current_policy") or "")
+    def resolve(raw) -> Path:
+        path = Path(str(raw or ""))
+        return path if path.is_absolute() else ROOT / path
+
+    current_raw = str(state.get("current_policy") or "")
+    current = str(resolve(current_raw)) if current_raw else ""
     lineage = _completed_policy_lineage(state)
     if not lineage:
         return False
@@ -261,7 +266,8 @@ def _rollback_policy(state: dict, log: WheelLog, reason: str) -> bool:
         # a recoverable quality failure, fall back to the initial warm-start
         # checkpoint (or, if it is the only file left, reset the failure
         # counter and keep exploring from the current policy).
-        initial = str(state.get("initial_policy") or "")
+        initial_raw = str(state.get("initial_policy") or "")
+        initial = str(resolve(initial_raw)) if initial_raw else ""
         if initial and initial != current and Path(initial).is_file():
             candidate = initial
         else:

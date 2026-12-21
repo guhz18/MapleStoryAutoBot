@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "keys": {
+    "left": "left",
+    "right": "right",
+    "up": "up",
+    "down": "down",
+    "jump": "alt",
+    "normal_attack": "ctrl",
+    "strong_attack": "x",
+    "group_attack": "c",
+    "hp_potion": "delete",
+    "mp_potion": "insert",
+    "pickup": "z",
+    "sit": "="
+  },
+  "buffs": [
+    {
+      "name": "防御",
+      "key": "1",
+      "interval": 240.0
+    }
+  ]
+}

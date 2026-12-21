@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hp_potion": 66,
+  "mp_potion": 5,
+  "defense_buff_interval": 240.0,
+  "loot_sweep_interval": 600.0,
+  "loot_sweep_coverage": 50,
+  "hp_probe_interval": 10.0,
+  "floor_dwell": 60.0,
+  "empty_switch": 5.0,
+  "pickup_interval": 0.5,
+  "capture_interval": 0.0,
+  "capture_limit_mb": 256
+}

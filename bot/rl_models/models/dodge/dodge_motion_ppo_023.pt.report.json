@@ -1,0 +1,8 @@
+{
+  "policy_loss": 0.095168534326641,
+  "value_loss": 302.5924165837905,
+  "entropy": 1.183980269905399,
+  "steps": 1082.0,
+  "dataset_episodes": 1,
+  "mean_reward": -1.5189045667648315
+}

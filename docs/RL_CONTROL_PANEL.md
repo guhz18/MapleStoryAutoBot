@@ -65,6 +65,13 @@ cd 'D:\GHz_Spark\MapleStoryAuto\MapleStoryAutoBot'
 - 飞轮的质量失败和普通实时失败会自动回滚并继续；真正的账户安全事件、
   `F9` 和 `bot/STOP` 仍按既有策略停止。
 
+## 已发布的训练产物
+
+balanced、dodge、berserk 三个模式的模型检查点、报告、训练配置快照和
+当前飞轮状态已纳入 Git；状态文件内的路径已改成仓库相对路径。原始
+rollout 数据集仍在 `bot/rl_data/` 中，体积较大，不随源码仓库发布。
+具体当前版本见 `bot/rl_models/README.md`。
+
 ## 相关代码
 
 - `bot/rl_control.py`：启动、停止、进程检查、状态汇总。

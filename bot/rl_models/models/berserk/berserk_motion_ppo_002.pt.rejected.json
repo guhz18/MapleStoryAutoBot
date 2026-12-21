@@ -1,0 +1,58 @@
+{
+  "reasons": [
+    "abnormal live stop: ground recovery failed"
+  ],
+  "metrics": {
+    "summary_path": "D:\\GHz_Spark\\MapleStoryAuto\\MapleStoryAutoBot\\bot\\rl_data\\datasets\\rollouts\\berserk\\20261220_215304_berserk_fly_c1_a2\\summary_20261220_220844.json",
+    "transitions": 1603,
+    "episodes": 68,
+    "progress_events": 5,
+    "clean_progress": 1,
+    "exp_gain": 3.2128514056224873,
+    "hp_lost": 51.0,
+    "pickups": 28,
+    "pickup_attempts": 168,
+    "whiff_steps": 174,
+    "engage_steps": 1003,
+    "attack_steps": 1177,
+    "whiff_rate": 0.14783347493627869,
+    "progress_per_minute": 0.31967796495312806,
+    "exp_per_minute": 0.20541555980923873,
+    "hp_loss_per_minute": 3.260715242521906,
+    "pickups_per_minute": 1.790196603737517,
+    "total_reward": -271.5655026322249,
+    "no_kill_penalty_total": 193.39621294384858,
+    "whiff_penalty_total": 34.799999999999955,
+    "history_interval_seconds": null,
+    "started_at": "2026-12-20T21:53:05",
+    "ended_at": "2026-12-20T22:08:43"
+  },
+  "events": {
+    "live_log": "D:\\GHz_Spark\\MapleStoryAuto\\MapleStoryAutoBot\\bot\\logs\\job_572_run_bot.log",
+    "manual_stop": false,
+    "critical_warning": false,
+    "warning_lines": [],
+    "lie_detector_detections": 0,
+    "lie_detector_failures": 0,
+    "lie_detector_recoveries": 0,
+    "potions_exhausted": false,
+    "channel_resets": 0,
+    "ground_recovery_failures": 1,
+    "floor_switch_failures": 0,
+    "floor_switch_recoveries": 0,
+    "r2_climb_failures": 0,
+    "left_supported_floor": 0,
+    "level_ups": 0,
+    "abnormal_stops": [
+      "ground recovery failed"
+    ]
+  },
+  "ppo": {
+    "policy_loss": -0.04366345244970244,
+    "value_loss": 2.8145554373327357,
+    "entropy": 1.5463222049176693,
+    "steps": 1603.0,
+    "dataset_episodes": 1,
+    "mean_reward": -0.1694108098745346
+  }
+}

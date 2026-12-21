@@ -25,7 +25,19 @@ bot/chat_settings.json.tmp
 
 # RL training recordings and intermediate checkpoints.
 bot/rl_data/
-bot/rl_models/
+bot/rl_models/*
+!bot/rl_models/README.md
+!bot/rl_models/models/
+!bot/rl_models/models/**
+!bot/rl_models/reports/
+!bot/rl_models/reports/**
+!bot/rl_models/config-backups/
+!bot/rl_models/config-backups/**
+!bot/rl_models/runtime/
+bot/rl_models/runtime/*
+!bot/rl_models/runtime/flywheel_balanced_state.json
+!bot/rl_models/runtime/flywheel_dodge_state.json
+!bot/rl_models/runtime/flywheel_berserk_state.json
 bot/keybinds.json
 
 # User-specific calibration assets.

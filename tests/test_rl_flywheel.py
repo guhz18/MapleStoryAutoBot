@@ -125,6 +125,30 @@ def test_rollback_policy_walks_back_through_completed_checkpoints(tmp_path):
     assert state["current_policy"] == paths[0]
 
 
+def test_rollback_policy_accepts_relative_portable_state(tmp_path, monkeypatch):
+    module = _load_module()
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    models = tmp_path / "bot" / "rl_models" / "models" / "dodge"
+    models.mkdir(parents=True)
+    names = []
+    for index in range(3):
+        path = models / f"policy_{index}.pt"
+        path.write_bytes(b"policy")
+        names.append(path.relative_to(tmp_path).as_posix())
+    state = {
+        "current_policy": names[2],
+        "initial_policy": names[0],
+        "history": [
+            {"status": "completed", "output": names[0]},
+            {"status": "completed", "output": names[1]},
+            {"status": "completed", "output": names[2]},
+        ],
+    }
+    assert module._rollback_policy(state, lambda _message: None, "quality")
+    assert Path(state["current_policy"]).resolve() == (
+        tmp_path / names[1]).resolve()
+
+
 def test_next_ppo_path_is_sequential(tmp_path):
     module = _load_module()
     model_dir = tmp_path / "models"
